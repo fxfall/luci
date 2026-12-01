@@ -46,6 +46,25 @@ function callPackageVersionCheck(pkg) {
 	return version;
 }
 
+// Cache CPU identity only; CPU usage retains the original top/awk query.
+let zx_cpu_static = null;
+const zx_cpu_board = index(readfile('/proc/device-tree/compatible') || '', 'zte,zx279133') >= 0;
+function zx_cpu_info() {
+ if (!zx_cpu_static) {
+  const text=readfile('/proc/cpuinfo') || '';
+  const arch=match(text,/CPU architecture[ \t]*:[ \t]*([^\n]+)/);
+  const part=match(text,/CPU part[ \t]*:[ \t]*([^\n]+)/);
+  let cores=0;for(let line in split(text,'\n')) if(match(line,/^processor[ \t]*:/))cores++;
+  zx_cpu_static=(part && trim(part[1])=='0xd03' ? 'ARMv'+trim(arch?.[1] || '8')+' Cortex-A53' : uname().machine)+' x '+cores;
+ }
+ let details=[];
+ const freq=trim(readfile('/sys/devices/system/cpu/cpufreq/policy0/cpuinfo_cur_freq') || '');
+ const temp=trim(readfile('/sys/class/thermal/thermal_zone0/temp') || '');
+ if(match(freq,/^[0-9]+$/))push(details,sprintf('%.0fMHz',+freq/1000));
+ if(match(temp,/^-?[0-9]+$/))push(details,sprintf('%.1f°C',+temp/1000));
+ return {cpuinfo:zx_cpu_static+(length(details)?' ('+join(', ',details)+')':'')};
+}
+
 const methods = {
 	getVersion: {
 		call: function(request) {
@@ -242,6 +261,7 @@ const methods = {
 				apk:        access('/usr/bin/apk') == true,
 				wifi:       access('/sbin/wifi') == true,
 				ufpd:       access('/usr/sbin/ufpd') == true,
+				oui:        access('/www/luci-static/resources/oui/oui.js') == true,
 				vrf:        access('/sys/module/vrf/refcnt') == true, // vrf.ko is loaded
 				netifd_vrf: false,
 				mptcp:      access('/proc/sys/net/mptcp/enabled'),
@@ -660,22 +680,19 @@ const methods = {
 	getOdhcp6cStats: {
 		call: function() {
 			const ubus = connect();
-			const devs = ubus.call('network.device', 'status');
-
-			if (!devs)
+			/* list() without an argument returns names, not method signatures.
+			 * Only live DHCPv6 clients need querying; no network-device dump.
+			 */
+			const objects = ubus.list();
+			if (type(objects) != 'array')
 				return false;
-
-			const dev_stats = {};
-
-			for (let dev in devs) {
-				const m = ubus.call(`odhcp6c.${dev}`, 'get_statistics');
-
-				// not all interfaces are exposed unless odhcp6c runs on it
-				if (!m)
+			let dev_stats = {};
+			for (let name in objects) {
+				if (index(name, 'odhcp6c.') != 0)
 					continue;
-
-				push(dev_stats, dev);
-				dev_stats[dev] = m;
+				const stats = ubus.call(name, 'get_statistics');
+				if (stats)
+					dev_stats[substr(name, 8)] = stats;
 			}
 
 			return { result: dev_stats };
@@ -690,6 +707,7 @@ const methods = {
 
 	getCPUInfo: {
 		call: function() {
+			if (zx_cpu_board) return zx_cpu_info();
 			if (!access('/sbin/cpuinfo'))
 				return {};
 
@@ -725,6 +743,10 @@ const methods = {
 
 	getTempInfo: {
 		call: function() {
+			if (zx_cpu_board) {
+				const t=trim(readfile('/sys/class/thermal/thermal_zone0/temp') || '');
+				return {tempinfo:match(t,/^-?[0-9]+$/)?sprintf('CPU: %.1f°C',+t/1000):'?'};
+			}
 			if (!access('/sbin/tempinfo'))
 				return {};
 

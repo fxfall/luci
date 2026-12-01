@@ -78,3 +78,9 @@ msgstr "保留"
 #: applications/luci-app-omcproxy/htdocs/luci-static/resources/view/omcproxy.js:25
 msgid "site-local"
 msgstr "站点本地范围"
+
+msgid "Enabled"
+msgstr "启用"
+
+msgid "General Settings"
+msgstr "常规设置"

@@ -4,6 +4,7 @@
 'require poll';
 'require fs';
 'require network';
+'require tools.statuscache as statuscache';
 'require ui';
 
 return view.extend({
@@ -57,7 +58,8 @@ return view.extend({
 	},
 
 	poll_status: function(includes, containers, first_load) {
-		return network.flushCache().then(L.bind(
+		statuscache.begin();
+		return network.flushCache(true).then(L.bind(
 			this.invokeIncludesLoad, this, includes, first_load
 		)).then(function(results) {
 			for (var i = 0; i < includes.length; i++) {
@@ -99,7 +101,7 @@ return view.extend({
 	load: function() {
 		return L.resolveDefault(fs.list('/www' + L.resource('view/status/include')), []).then(function(entries) {
 			return Promise.all(entries.filter(function(e) {
-				return (e.type == 'file' && e.name.match(/\.js$/));
+				return (e.type == 'file' && e.name.match(/\.js$/) && e.name != '80_upnp.js');
 			}).map(function(e) {
 				return 'view.status.include.' + e.name.replace(/\.js$/, '');
 			}).sort().map(function(n) {

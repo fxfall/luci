@@ -9312,6 +9312,22 @@ msgstr "以太网供电功率"
 msgid "PoE status"
 msgstr "以太网供电状态"
 
+#: modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/29_ports.js:319
+msgid "PoE voltage"
+msgstr "以太网供电电压"
+
+#: modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/29_ports.js:322
+msgid "PoE current"
+msgstr "以太网供电电流"
+
+#: modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/29_ports.js:291
+msgid "Unplugged"
+msgstr "未插入"
+
+#: modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/29_ports.js:320
+msgid "Delivering"
+msgstr "供电中"
+
 #: modules/luci-mod-status/htdocs/luci-static/resources/view/status/iptables.js:54
 msgid "Policy"
 msgstr "策略"
@@ -11765,6 +11781,22 @@ msgstr "路由表"
 #: modules/luci-mod-system/htdocs/luci-static/resources/view/system/system.js:249
 msgid "Table Filters"
 msgstr "表格筛选器"
+
+#: modules/luci-mod-system/htdocs/luci-static/resources/view/system/system.js
+msgid "Show IPv6 addresses in Online Hosts"
+msgstr "在首页在线主机中显示 IPv6 地址"
+
+#: modules/luci-mod-system/htdocs/luci-static/resources/view/system/system.js
+msgid "Clear offline IPv6 addresses"
+msgstr "清理离线 IPv6 地址"
+
+#: modules/luci-mod-system/htdocs/luci-static/resources/view/system/system.js
+msgid "Offline IPv6 addresses will be cleared when Online Hosts next refreshes in this tab."
+msgstr "在当前标签页打开首页或刷新在线主机时，将清理离线 IPv6 地址。"
+
+#: modules/luci-mod-system/htdocs/luci-static/resources/view/system/system.js
+msgid "Unable to store the IPv6 cleanup request in this tab."
+msgstr "无法在当前标签页保存 IPv6 清理请求。"
 
 #: modules/luci-mod-network/htdocs/luci-static/resources/view/network/dns.js:853
 msgid "Table IP family"
@@ -14840,3 +14872,12 @@ msgstr "移远蜂窝网络"
 
 msgid "Temperature"
 msgstr "温度"
+
+msgid "Online Hosts"
+msgstr "在线主机"
+
+msgid "Total upload bandwidth"
+msgstr "上传总带宽"
+
+msgid "Total download bandwidth"
+msgstr "下载总带宽"

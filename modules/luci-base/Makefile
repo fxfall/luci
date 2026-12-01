@@ -7,6 +7,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-base
+PKG_RELEASE:=3
 PKG_BUILD_FLAGS:=no-lto
 
 LUCI_TYPE:=mod

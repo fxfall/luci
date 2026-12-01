@@ -1,0 +1,20 @@
+#!/bin/sh
+# Rebind configured quotas and program pending NPU MAC rate limits on lease changes.
+case "$ACTION" in
+add|update)
+	if [ -s /etc/config/client_limits ]; then
+		if [ -e /proc/net/nf_conntrack_client_limits ] &&
+		   grep -Eq "^[[:space:]]*option[[:space:]]+connections[[:space:]]+'?[1-9][0-9]*'?[[:space:]]*$" /etc/config/client_limits 2>/dev/null; then
+			ubus call luci.client-limits rebind '{}' >/dev/null 2>&1
+		fi
+		if grep -Eq "^[[:space:]]*option[[:space:]]+(upload|download)[[:space:]]+'?[1-9][0-9]*'?[[:space:]]*$" /etc/config/client_limits 2>/dev/null; then
+			ubus call luci.client-limits restore '{"only_pending":true}' >/dev/null 2>&1
+		fi
+	fi
+	;;
+remove)
+	[ -e /proc/net/nf_conntrack_client_limits ] && [ -s /etc/config/client_limits ] &&
+		grep -Eq "^[[:space:]]*option[[:space:]]+connections[[:space:]]+'?[1-9][0-9]*'?[[:space:]]*$" /etc/config/client_limits 2>/dev/null &&
+		ubus call luci.client-limits rebind '{}' >/dev/null 2>&1
+	;;
+esac

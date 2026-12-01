@@ -1,8 +1,9 @@
 'use strict';
 'require baseclass';
-'require fs';
 'require rpc';
+'require tools.statuscache as statuscache';
 'require uci';
+
 
 var callGetUnixtime = rpc.declare({
 	object: 'luci',
@@ -40,25 +41,28 @@ var callCPUUsage = rpc.declare({
 	method: 'getCPUUsage'
 });
 
-var callTempInfo = rpc.declare({
-	object: 'luci',
-	method: 'getTempInfo'
+var readZXFlows = rpc.declare({
+	object: 'luci.client-traffic', method: 'summary', expect: { '': {} }
 });
+
+function zxFlowSummary(counts) {
+	return ', NPU: ' + (counts?.hw || 0) + ', Flow: ' + (counts?.sw || 0);
+}
 
 return baseclass.extend({
 	title: _('System'),
 
 	load: function() {
 		return Promise.all([
-			L.resolveDefault(callSystemBoard(), {}),
-			L.resolveDefault(callSystemInfo(), {}),
-			L.resolveDefault(callCPUBench(), {}),
+			L.resolveDefault(statuscache.get('system.board', callSystemBoard, 30000), {}),
+			L.resolveDefault(statuscache.get('system.info', callSystemInfo), {}),
+			L.resolveDefault(statuscache.get('luci.bench', callCPUBench, 30000), {}),
 			L.resolveDefault(callCPUInfo(), {}),
 			L.resolveDefault(callCPUUsage(), {}),
-			L.resolveDefault(callTempInfo(), {}),
-			L.resolveDefault(callLuciVersion(), { revision: _('unknown version'), branch: 'LuCI' }),
+			L.resolveDefault(statuscache.get('luci.version', callLuciVersion, 30000), { revision: _('unknown version'), branch: 'LuCI' }),
 			L.resolveDefault(callGetUnixtime(), 0),
-			uci.load('system')
+			uci.load('system'),
+			L.resolveDefault(readZXFlows(), {})
 		]);
 	},
 
@@ -68,11 +72,13 @@ return baseclass.extend({
 		    cpubench    = data[2],
 		    cpuinfo     = data[3],
 		    cpuusage    = data[4],
-		    tempinfo    = data[5],
-		    luciversion = data[6],
-		    unixtime    = data[7];
+		    luciversion = data[5],
+		    unixtime    = data[6],
+		    flowdata    = data[8];
 
-		luciversion = luciversion.branch + ' ' + luciversion.revision;
+		const release = boardinfo.release || {};
+		const firmware = [release.description, release.revision &&
+			!release.description?.includes(release.revision) ? release.revision : null].filter(Boolean).join(' ');
 
 		var datestr = null;
 
@@ -95,7 +101,7 @@ return baseclass.extend({
 			_('Model'),            boardinfo.model + cpubench.cpubench,
 			_('Architecture'),     cpuinfo.cpuinfo || boardinfo.system,
 			_('Target Platform'),  (L.isObject(boardinfo.release) ? boardinfo.release.target : ''),
-			_('Firmware Version'), (L.isObject(boardinfo.release) ? boardinfo.release.description + ' / ' : '') + (luciversion || ''),
+			_('Firmware Version'), [firmware, luciversion.branch].filter(Boolean).join(' / '),
 			_('Kernel Version'),   boardinfo.kernel,
 			_('Local Time'),       datestr,
 			_('Uptime'),           systeminfo.uptime ? '%t'.format(systeminfo.uptime) : null,
@@ -104,13 +110,8 @@ return baseclass.extend({
 				systeminfo.load[1] / 65535.0,
 				systeminfo.load[2] / 65535.0
 			) : null,
-			_('CPU usage (%)'),    cpuusage.cpuusage
+			_('CPU usage (%)'),    (cpuusage.cpuusage != null ? cpuusage.cpuusage : '?') + zxFlowSummary(flowdata)
 		];
-
-		if (tempinfo.tempinfo) {
-			fields.splice(6, 0, _('Temperature'));
-			fields.splice(7, 0, tempinfo.tempinfo);
-		}
 
 		var table = E('table', { 'class': 'table' });
 

@@ -252,6 +252,11 @@ return view.extend({
 		o.ucisection = 'main';
 		o.ucioption = 'tablefilters';
 
+		o = s.taboption('language', form.Flag, '_client_ipv6', _('Show IPv6 addresses in Online Hosts'));
+		o.uciconfig = 'luci';
+		o.ucisection = 'main';
+		o.ucioption = 'show_client_ipv6';
+
 		/*
 		 * NTP
 		 */

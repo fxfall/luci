@@ -3,14 +3,29 @@
 
 'use strict';
 'require view';
+'require uci';
 'require form';
 'require tools.widgets as widgets';
 
 return view.extend({
+	load: function() {
+		return uci.load("omcproxy").then(function() {
+			if (!uci.get("omcproxy", "main", '.type')) {
+				uci.add("omcproxy", "omcproxy", "main");
+				uci.set("omcproxy", "main", 'enabled', '0');
+			}
+		});
+	},
 	render: function () {
 		let m, s, o;
 
 		m = new form.Map('omcproxy', _('omcproxy'), _('Embedded IGMPv3 and MLDv2 proxy'));
+
+		s = m.section(form.NamedSection, 'main', 'omcproxy', _('General Settings'));
+
+		o = s.option(form.Flag, 'enabled', _('Enabled'));
+		o.default = o.disabled;
+		o.rmempty = false;
 
 		s = m.section(form.TypedSection, 'proxy', _('Proxy Instance'));
 		s.anonymous = true;

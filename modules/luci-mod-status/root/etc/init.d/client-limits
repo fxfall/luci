@@ -1,0 +1,6 @@
+#!/bin/sh /etc/rc.common
+# One-shot config replay and legacy-rule cleanup. No service process or timer.
+START=99
+start() {
+	ubus call luci.client-limits restore '{}'
+}

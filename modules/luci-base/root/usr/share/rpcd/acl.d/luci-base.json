@@ -37,7 +37,7 @@
 		"description": "Grant access to network status information",
 		"read": {
 			"ubus": {
-				"luci-rpc": [ "getBoardJSON", "getHostHints", "getNetworkDevices", "getWirelessDevices" ],
+				"luci-rpc": [ "getBoardJSON", "getHostHints", "getNetworkDevices", "getPoEStatus", "getWirelessDevices" ],
 				"network": [ "get_proto_handlers" ],
 				"network.device": [ "status" ],
 				"network.interface": [ "dump" ]

@@ -7,11 +7,15 @@
 include $(TOPDIR)/rules.mk
 
 LUCI_TITLE:=LuCI Status Pages
-LUCI_DEPENDS:=+luci-base +libiwinfo +rpcd-mod-iwinfo
+LUCI_DEPENDS:=+rpcd-mod-luci +luci-base +libiwinfo +rpcd-mod-iwinfo +rpcd-mod-ucode +ucode +ucode-mod-fs
 
-PKG_RELEASE:=4
+PKG_RELEASE:=31
 PKG_BUILD_DEPENDS:=iwinfo
 PKG_LICENSE:=Apache-2.0
+
+define Package/luci-mod-status/conffiles
+/etc/config/client_limits
+endef
 
 include ../../luci.mk
 

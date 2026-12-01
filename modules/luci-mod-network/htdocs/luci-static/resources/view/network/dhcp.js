@@ -152,13 +152,14 @@ function getDHCPPools() {
 function validateHostname(sid, s) {
 	if (!s) return true;
 
-	if (s.length > 256)
+	if (new TextEncoder().encode(s).length > 253)
 		return _('Expecting: %s').format(_('valid hostname'));
 
 	const labels = s.replace(/^\*?\.?|\.$/g, '').split(/\./);
 
 	for (const label of labels) {
-		if (!label.match(/^[a-z0-9_](?:[a-z0-9-]{0,61}[a-z0-9])?$/i))
+		if (new TextEncoder().encode(label).length > 63 ||
+		    !label.match(/^[a-z0-9_\u3400-\u4dbf\u4e00-\u9fff](?:[a-z0-9\u3400-\u4dbf\u4e00-\u9fff-]*[a-z0-9\u3400-\u4dbf\u4e00-\u9fff])?$/i))
 			return _('Expecting: %s').format(_('valid hostname'));
 	}
 
@@ -936,8 +937,18 @@ return view.extend({
 
 		so = ss.option(form.Value, 'name',
 			_('Hostname'),
-			_('The hostname for this host (optional).'));
-		so.validate = validateHostname;
+			_('The hostname for this host (optional).') + '<br />' +
+			'中文名称仅用于设备显示，不作为 DHCP/DNS 主机名下发；需填写 MAC 地址或 DUID。');
+		so.validate = function(section, value) {
+			const valid = validateHostname(section, value);
+			if (valid !== true)
+				return valid;
+			if (/[^\x00-\x7f]/.test(value || '') &&
+			    !this.section.formvalue(section, 'mac')?.length &&
+			    !this.section.formvalue(section, 'duid'))
+				return '中文显示名称需要填写 MAC 地址或 DUID。';
+			return true;
+		};
 		so.rmempty  = true;
 		so.write = function(section, value) {
 			uci.set('dhcp', section, 'name', value);

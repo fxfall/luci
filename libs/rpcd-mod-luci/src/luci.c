@@ -51,6 +51,7 @@
 #include <iwinfo.h>
 
 #include <rpcd/plugin.h>
+#include "client-traffic.h"
 
 #ifndef IN6_IS_ADDR_ULA
 #define IN6_IS_ADDR_ULA(a) (((a)->s6_addr[0] & 0xfe) == 0xfc)
@@ -643,6 +644,136 @@ lease_next(void)
 	return NULL;
 }
 
+static bool
+rpc_luci_find_tmi7604_hwmon(char *out, size_t out_len)
+{
+	static int hwmon_state = 0; /* 0: unprobed, 1: present, -1: absent */
+	static char cached[128];
+	struct dirent *e;
+	DIR *d;
+
+	if (hwmon_state > 0) {
+		if (cached[0] && access(cached, F_OK) == 0) {
+			snprintf(out, out_len, "%s", cached);
+			return true;
+		}
+		hwmon_state = 0;
+		cached[0] = 0;
+	}
+	else if (hwmon_state < 0) {
+		if (access("/sys/bus/i2c/drivers/tmi7604-pse/0-0050", F_OK) != 0)
+			return false;
+		hwmon_state = 0;
+	}
+
+	d = opendir("/sys/class/hwmon");
+	if (!d) {
+		hwmon_state = -1;
+		return false;
+	}
+
+	while ((e = readdir(d)) != NULL) {
+		if (strncmp(e->d_name, "hwmon", 5) != 0 || strlen(e->d_name) >= 32)
+			continue;
+
+		if (!strcmp(readstr("/sys/class/hwmon/%s/name", e->d_name), "tmi7604")) {
+			snprintf(cached, sizeof(cached), "/sys/class/hwmon/%s", e->d_name);
+			snprintf(out, out_len, "%s", cached);
+			hwmon_state = 1;
+			closedir(d);
+			return true;
+		}
+	}
+
+	closedir(d);
+	hwmon_state = -1;
+	return false;
+}
+
+static void
+rpc_luci_fill_poe_port(struct blob_buf *b, const char *hwmon_dir, int idx,
+                       uint64_t *power_uw_out, bool *delivering_out)
+{
+	char status[32], pclass[32];
+	uint64_t power_uw = 0;
+	uint32_t in_mv = 0, curr_ma = 0, power_mw = 0;
+	bool delivering;
+
+	snprintf(status, sizeof(status), "%s",
+	         readstr("%s/port%d_status", hwmon_dir, idx + 1));
+	delivering = !strcmp(status, "delivering");
+
+	blobmsg_add_string(b, "c33-power-status", status[0] ? status : "unknown");
+
+	if (delivering) {
+		snprintf(pclass, sizeof(pclass), "%s",
+		         readstr("%s/port%d_class", hwmon_dir, idx + 1));
+		in_mv = (uint32_t)strtoul(readstr("%s/in%d_input", hwmon_dir, idx), NULL, 10);
+		curr_ma = (uint32_t)strtoul(readstr("%s/curr%d_input", hwmon_dir, idx + 1), NULL, 10);
+		power_uw = strtoull(readstr("%s/power%d_input", hwmon_dir, idx + 1), NULL, 10);
+		power_mw = (uint32_t)((power_uw + 500ULL) / 1000ULL);
+
+		blobmsg_add_u32(b, "c33-actual-power", power_mw);
+		if (pclass[0] && strcmp(pclass, "none") != 0)
+			blobmsg_add_string(b, "c33-power-class", pclass);
+		blobmsg_add_u32(b, "voltage_mv", in_mv);
+		blobmsg_add_u32(b, "current_ma", curr_ma);
+	}
+	else {
+		blobmsg_add_u32(b, "c33-actual-power", 0);
+	}
+
+	*power_uw_out = power_uw;
+	*delivering_out = delivering;
+}
+
+static int
+rpc_luci_get_poe_status(struct ubus_context *ctx,
+                        struct ubus_object *obj,
+                        struct ubus_request_data *req,
+                        const char *method,
+                        struct blob_attr *msg)
+{
+	static const char * const port_names[4] = { "lan1", "lan2", "lan3", "lan4" };
+	char hwmon_dir[128];
+	uint64_t total_uw = 0;
+	uint32_t active = 0;
+	void *ports, *pt;
+	int i;
+
+	blob_buf_init(&blob, 0);
+
+	if (!rpc_luci_find_tmi7604_hwmon(hwmon_dir, sizeof(hwmon_dir))) {
+		blobmsg_add_u8(&blob, "present", 0);
+		ubus_send_reply(ctx, req, blob.head);
+		return 0;
+	}
+
+	blobmsg_add_u8(&blob, "present", 1);
+	blobmsg_add_string(&blob, "chip", "tmi7604");
+
+	ports = blobmsg_open_table(&blob, "ports");
+	for (i = 0; i < 4; i++) {
+		uint64_t uw = 0;
+		bool delivering = false;
+
+		pt = blobmsg_open_table(&blob, port_names[i]);
+		rpc_luci_fill_poe_port(&blob, hwmon_dir, i, &uw, &delivering);
+		blobmsg_close_table(&blob, pt);
+
+		total_uw += uw;
+		if (delivering)
+			active++;
+	}
+	blobmsg_close_table(&blob, ports);
+
+	blobmsg_add_u32(&blob, "active_ports", active);
+	blobmsg_add_u32(&blob, "total_power_mw", (uint32_t)((total_uw + 500ULL) / 1000ULL));
+
+	ubus_send_reply(ctx, req, blob.head);
+	return 0;
+}
+
 
 static void
 rpc_luci_parse_network_device_sys(const char *name, struct ifaddrs *ifaddr)
@@ -1210,6 +1341,7 @@ struct host_hint_addr {
 	struct avl_node avl;
 	int af;
 	int prio;
+	bool online_neighbor;
 	union {
 		struct in_addr in;
 		struct in6_addr in6;
@@ -1276,14 +1408,14 @@ rpc_luci_get_host_hint(struct reply_context *rctx, struct ether_addr *ea)
 	return hint;
 }
 
-static void
+static struct host_hint_addr *
 rpc_luci_add_host_hint_addr(struct host_hint *hint, int af, int prio, void *addr)
 {
 	struct host_hint_addr e, *a;
 	struct avl_tree *addrs = af == AF_INET ? &hint->ipaddrs : &hint->ip6addrs;
 
 	if (!addr)
-		return;
+		return NULL;
 
 	memset(&e, 0, sizeof(e));
 	e.af = af;
@@ -1300,35 +1432,65 @@ rpc_luci_add_host_hint_addr(struct host_hint *hint, int af, int prio, void *addr
 	if (a) {
 		/* update prio of existing address if higher */
 		if (prio <= a->prio)
-			return;
+			return a;
 
 		avl_delete(addrs, &a->avl);
 		a->prio = prio;
 		avl_insert(addrs, &a->avl);
-		return;
+		return a;
 	}
 
 	a = calloc(1, sizeof(*a));
 
 	if (!a)
-		return;
+		return NULL;
 
 	memcpy(a, &e, sizeof(*a));
 	a->prio = prio;
 	a->avl.key = a;
 	avl_insert(addrs, &a->avl);
+	return a;
 }
 
 static void
 rpc_luci_add_host_hint_ipaddr(struct host_hint *hint, int prio, struct in_addr *addr)
 {
-	return rpc_luci_add_host_hint_addr(hint, AF_INET, prio, (void *)addr);
+	rpc_luci_add_host_hint_addr(hint, AF_INET, prio, addr);
 }
 
 static void
 rpc_luci_add_host_hint_ip6addr(struct host_hint *hint, int prio, struct in6_addr *addr)
 {
-	return rpc_luci_add_host_hint_addr(hint, AF_INET6, prio, (void *)addr);
+	rpc_luci_add_host_hint_addr(hint, AF_INET6, prio, addr);
+}
+
+static bool
+rpc_luci_neigh_is_online(const struct ndmsg *nd, struct nlattr *cacheinfo)
+{
+	const unsigned int active_neighbor = NUD_REACHABLE | NUD_DELAY |
+		NUD_PROBE | NUD_PERMANENT;
+	const struct nda_cacheinfo *ci;
+	long hz;
+	uint32_t max_stale, age;
+
+	if (nd->ndm_state & active_neighbor)
+		return true;
+	if (!(nd->ndm_state & NUD_STALE))
+		return false;
+	if (!cacheinfo || nla_len(cacheinfo) < (int)sizeof(*ci))
+		return true;
+
+	ci = nla_data(cacheinfo);
+	hz = sysconf(_SC_CLK_TCK);
+	if (hz <= 0)
+		hz = 100;
+	max_stale = (uint32_t)(hz * 300);
+	age = ci->ndm_used;
+	if (ci->ndm_confirmed < age)
+		age = ci->ndm_confirmed;
+	if (ci->ndm_updated < age)
+		age = ci->ndm_updated;
+	return age <= max_stale;
 }
 
 static int nl_cb_dump_neigh(struct nl_msg *msg, void *arg)
@@ -1340,6 +1502,7 @@ static int nl_cb_dump_neigh(struct nl_msg *msg, void *arg)
 	struct ndmsg *nd = NLMSG_DATA(hdr);
 	struct nlattr *tb[NDA_MAX+1];
 	struct host_hint *hint;
+	struct host_hint_addr *addr;
 
 	rctx->pending = !!(hdr->nlmsg_flags & NLM_F_MULTI);
 
@@ -1365,8 +1528,11 @@ static int nl_cb_dump_neigh(struct nl_msg *msg, void *arg)
 
 	if (nd->ndm_family == AF_INET)
 		rpc_luci_add_host_hint_ipaddr(hint, HOST_HINT_PRIO_NL, (struct in_addr *)dst);
-	else
-		rpc_luci_add_host_hint_ip6addr(hint, HOST_HINT_PRIO_NL, (struct in6_addr *)dst);
+	else {
+		addr = rpc_luci_add_host_hint_addr(hint, AF_INET6, HOST_HINT_PRIO_NL, dst);
+		if (addr && rpc_luci_neigh_is_online(nd, tb[NDA_CACHEINFO]))
+			addr->online_neighbor = true;
+	}
 
 	return NL_SKIP;
 }
@@ -1781,6 +1947,18 @@ rpc_luci_get_host_hints_finish(struct reply_context *rctx)
 
 		blobmsg_close_array(&rctx->blob, a);
 
+		a = blobmsg_open_array(&rctx->blob, "ip6neighbors");
+
+		avl_for_each_element(&hint->ip6addrs, addr, avl) {
+			if ((addr->online_neighbor || addr->prio == HOST_HINT_PRIO_IFADDRS) &&
+			    !IN6_IS_ADDR_UNSPECIFIED(&addr->addr.in6)) {
+				inet_ntop(AF_INET6, &addr->addr.in6, buf, sizeof(buf));
+				blobmsg_add_string(&rctx->blob, NULL, buf);
+			}
+		}
+
+		blobmsg_close_array(&rctx->blob, a);
+
 		a = blobmsg_open_array(&rctx->blob, "ip6addrs");
 
 		avl_remove_all_elements(&hint->ip6addrs, addr, avl, nextaddr) {
@@ -2032,6 +2210,7 @@ rpc_luci_api_init(const struct rpc_daemon_ops *o, struct ubus_context *ctx)
 {
 	static const struct ubus_method luci_methods[] = {
 		UBUS_METHOD_NOARG("getNetworkDevices", rpc_luci_get_network_devices),
+		UBUS_METHOD_NOARG("getPoEStatus", rpc_luci_get_poe_status),
 		UBUS_METHOD_NOARG("getWirelessDevices", rpc_luci_get_wireless_devices),
 		UBUS_METHOD_NOARG("getHostHints", rpc_luci_get_host_hints),
 		UBUS_METHOD_NOARG("getDUIDHints", rpc_luci_get_duid_hints),
@@ -2049,7 +2228,11 @@ rpc_luci_api_init(const struct rpc_daemon_ops *o, struct ubus_context *ctx)
 		.n_methods = ARRAY_SIZE(luci_methods),
 	};
 
-	return ubus_add_object(ctx, &obj);
+	int ret = ubus_add_object(ctx, &obj);
+	if (ret) return ret;
+	ret = rpc_luci_client_traffic_init(ctx);
+	if (ret) ubus_remove_object(ctx, &obj);
+	return ret;
 }
 
 struct rpc_plugin rpc_plugin = {

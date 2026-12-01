@@ -4,6 +4,7 @@
 'require ui';
 'require uci';
 'require rpc';
+'require tools.statuscache as statuscache';
 'require network';
 'require firewall';
 
@@ -19,6 +20,33 @@ const callNetworkDeviceStatus = rpc.declare({
 	params: [ 'name' ],
 	expect: { '': {} }
 });
+
+const callLuciPoEStatus = rpc.declare({
+	object: 'luci-rpc',
+	method: 'getPoEStatus',
+	expect: { '': {} }
+});
+
+/* null: unprobed, true: PoE PSE hardware detected, false: no PoE hardware */
+let poeHardwarePresent = null;
+
+function queryPoEPorts() {
+	if (poeHardwarePresent === false)
+		return Promise.resolve(null);
+
+	return L.resolveDefault(callLuciPoEStatus(), null).then(res => {
+		if (!L.isObject(res))
+			return null;
+
+		if (!res.present) {
+			poeHardwarePresent = false;
+			return null;
+		}
+
+		poeHardwarePresent = true;
+		return L.isObject(res.ports) ? res.ports : null;
+	});
+}
 
 function isString(v)
 {
@@ -243,50 +271,41 @@ function formatSpeed(carrier, speed, duplex) {
 	return carrier ? _('Connected') : _('no link');
 }
 
-function getPSEStatus(pse) {
+function isPSEDelivering(pse) {
 	if (!pse)
-		return null;
+		return false;
 
-	const status = pse['c33-power-status'] || pse['podl-power-status'],
-	    power = pse['c33-actual-power'];
-
-	return {
-		status: status,
-		power: power,
-		isDelivering: status === 'delivering' && power > 0
-	};
+	const status = pse['c33-power-status'] || pse['podl-power-status'];
+	return status === 'delivering';
 }
 
-function formatPSEPower(pse) {
+function formatPSEPower(pse, carrier) {
 	if (!pse)
 		return null;
 
 	const status = pse['c33-power-status'] || pse['podl-power-status'],
 	    power = pse['c33-actual-power'];
 
-	if (status === 'delivering' && power) {
-		const watts = (power / 1000).toFixed(1);
+	if (status === 'delivering' && power != null) {
+		const watts = (power > 0 && power < 1000) ? (power / 1000).toFixed(2) : (power / 1000).toFixed(1);
 		/* Format: "⚡ 15.4 W" - lightning bolt + narrow space + watts + narrow space + W */
-		return E('span', { 'style': 'color:#000' },
+		return E('span', {},
 			[ '\u26a1\ufe0e\u202f%s\u202fW'.format(watts) ]);
 	}
-	else if (status === 'searching') {
-		return E('span', { 'style': 'color:#000' },
-			[ '\u26a1\ufe0e\u202f' + _('searching') ]);
-	}
-	else if (status === 'fault' || status === 'otherfault' || status === 'error') {
-		return E('span', { 'style': 'color:#d9534f' },
-			[ '\u26a1\ufe0e\u202f' + _('fault') ]);
-	}
 	else if (status === 'disabled') {
-		return E('span', { 'style': 'color:#888' },
+		return E('span', { 'style': 'opacity:.65' },
 			[ '\u26a1\ufe0e\u202f' + _('off') ]);
 	}
+	else if (carrier) {
+		return E('span', { 'style': 'opacity:.65' },
+			[ '\u26a1\ufe0e\u202f-' ]);
+	}
 
-	return null;
+	return E('span', { 'style': 'opacity:.65' },
+		[ '\u26a1\ufe0e\u202f' + _('Unplugged') ]);
 }
 
-function formatStats(portdev, pse) {
+function formatStats(portdev, pse, carrier) {
 	const stats = portdev._devstate('stats') || {};
 	const items = [
 		_('Received bytes'), '%1024mB'.format(stats.rx_bytes),
@@ -307,14 +326,26 @@ function formatStats(portdev, pse) {
 		const status = pse['c33-power-status'] || pse['podl-power-status'],
 		    power = pse['c33-actual-power'],
 		    powerClass = pse['c33-power-class'],
-		    powerLimit = pse['c33-available-power-limit'];
+		    powerLimit = pse['c33-available-power-limit'],
+		    voltageMv = pse['voltage_mv'],
+		    currentMa = pse['current_ma'];
 
-		items.push(_('PoE status'), status || _('unknown'));
+		const poeStateLabel = (status === 'delivering')
+			? _('Delivering')
+			: (status === 'disabled' ? _('off') : (carrier ? '-' : _('Unplugged')));
 
-		if (power)
-			items.push(_('PoE power'), '%.1f W'.format(power / 1000));
+		items.push(_('PoE status'), poeStateLabel);
 
-		if (powerClass)
+		if (power != null && (status === 'delivering' || power > 0))
+			items.push(_('PoE power'), '%.2f W'.format(power / 1000));
+
+		if (voltageMv > 0 && status === 'delivering')
+			items.push(_('PoE voltage'), '%.1f V'.format(voltageMv / 1000));
+
+		if (currentMa > 0 && status === 'delivering')
+			items.push(_('PoE current'), '%d mA'.format(currentMa));
+
+		if (powerClass && status === 'delivering')
 			items.push(_('PoE class'), powerClass);
 
 		if (powerLimit)
@@ -376,8 +407,8 @@ return baseclass.extend({
 
 	load() {
 		return Promise.all([
-			L.resolveDefault(callGetBuiltinEthernetPorts(), []),
-			L.resolveDefault(fs.read('/etc/board.json'), '{}'),
+			L.resolveDefault(statuscache.get('ports.builtin', callGetBuiltinEthernetPorts, 30000), []),
+			L.resolveDefault(statuscache.get('board.json', () => fs.read('/etc/board.json'), 30000), '{}'),
 			firewall.getZones(),
 			network.getNetworks(),
 			uci.load('network')
@@ -405,19 +436,20 @@ return baseclass.extend({
 				});
 			}
 
-			/* Query PSE status from netifd for all known ports */
-			const psePromises = Array.from(allPorts).map((devname) => {
-				return L.resolveDefault(callNetworkDeviceStatus(devname), {}).then((status) => {
-					return { name: devname, pse: status.pse || null };
-				});
-			});
-
-			return Promise.all(psePromises).then((pseResults) => {
+			/* One netifd snapshot replaces a separate status query per port.
+			 * Skip PoE RPC polling and UI components completely on non-PoE hardware.
+			 */
+			return Promise.all([
+				L.resolveDefault(callNetworkDeviceStatus(), {}),
+				queryPoEPorts()
+			]).then(([statuses, hwmonPorts]) => {
 				const pseMap = {};
-				pseResults.forEach((r) => {
-					if (r.pse)
-						pseMap[r.name] = r.pse;
-				});
+				for (const name of allPorts) {
+					if (statuses[name]?.pse)
+						pseMap[name] = statuses[name].pse;
+					else if (hwmonPorts && hwmonPorts[name])
+						pseMap[name] = hwmonPorts[name];
+				}
 				data.push(pseMap);
 				return data;
 			});
@@ -473,12 +505,11 @@ return baseclass.extend({
 			const pmap = port_map[port.netdev.getName()];
 			const pzones = (pmap && pmap.zones.length) ? pmap.zones.sort((a, b) => L.naturalCompare(a.getName(), b.getName())) : [ null ];
 			const pse = pseMap[port.device];
-			const pseInfo = getPSEStatus(pse);
-			const psePower = formatPSEPower(pse);
+			const psePower = formatPSEPower(pse, carrier);
 
 			/* Select port icon based on carrier and PSE status */
 			let portIcon;
-			if (pseInfo && pseInfo.isDelivering) {
+			if (isPSEDelivering(pse)) {
 				portIcon = carrier ? 'pse_up' : 'pse_down';
 			} else {
 				portIcon = carrier ? 'up' : 'down';
@@ -495,7 +526,7 @@ return baseclass.extend({
 				statsContent.push(psePower);
 			}
 
-			statsContent.push(E('span', { 'class': 'cbi-tooltip' }, formatStats(port.netdev, pse)));
+			statsContent.push(E('span', { 'class': 'cbi-tooltip' }, formatStats(port.netdev, pse, carrier)));
 
 			return E('div', { 'class': 'ifacebox', 'style': 'margin:.25em;width:100px' }, [
 				E('div', { 'class': 'ifacebox-head', 'style': 'font-weight:bold' }, [ port.netdev.getName() ]),

@@ -98,6 +98,24 @@ const callNetworkProtoHandlers = rpc.declare({
 
 let _init = null;
 let _state = null;
+const _overviewMetadata = new Map();
+
+function networkMetadata(key, loader, cached) {
+	if (!cached)
+		return loader();
+	let entry = _overviewMetadata.get(key);
+	if (!entry || Date.now() >= entry.expires) {
+		entry = { expires: Date.now() + 30000 };
+		entry.promise = Promise.resolve().then(loader).catch(error => {
+			if (_overviewMetadata.get(key) === entry)
+				_overviewMetadata.delete(key);
+			throw error;
+		});
+		_overviewMetadata.set(key, entry);
+	}
+	return entry.promise;
+}
+
 const _protocols = {};
 const _protospecs = {};
 
@@ -350,18 +368,18 @@ function maskToPrefix(mask, v6) {
 	return bits;
 }
 
-function initNetworkState(refresh) {
+function initNetworkState(refresh, cacheMetadata) {
 	if (_state == null || refresh) {
 		const hasWifi = L.hasSystemFeature('wifi');
 
 		if (refresh || !_init) {
 			_init = Promise.all([
 			L.resolveDefault(callNetworkInterfaceDump(), []),
-			L.resolveDefault(callLuciBoardJSON(), {}),
+			L.resolveDefault(networkMetadata('board', callLuciBoardJSON, cacheMetadata), {}),
 			L.resolveDefault(callLuciNetworkDevices(), {}),
-			L.resolveDefault(callLuciWirelessDevices(), {}),
+			hasWifi ? L.resolveDefault(callLuciWirelessDevices(), {}) : Promise.resolve({}),
 			L.resolveDefault(callLuciHostHints(), {}),
-			getProtocolHandlers(),
+			networkMetadata('protocols', getProtocolHandlers, cacheMetadata),
 			L.resolveDefault(uci.load('network')),
 			hasWifi ? L.resolveDefault(uci.load('wireless')) : L.resolveDefault(),
 			L.resolveDefault(uci.load('luci'))
@@ -759,11 +777,17 @@ Network = baseclass.extend(/** @lends LuCI.network.prototype */ {
 	 * Flushes the local network state cache and fetches updated information
 	 * from the remote `ubus` apis.
 	 *
+	 * @param {boolean} [cacheMetadata=false]
+	 * Reuse board and protocol metadata for at most 30 seconds on the
+	 * overview. Interface, device, host and wireless state still refresh.
+	 *
 	 * @returns {Promise<Object>}
 	 * Returns a promise resolving to the internal network state object.
 	 */
-	flushCache() {
-		initNetworkState(true);
+	flushCache(cacheMetadata) {
+		if (!cacheMetadata)
+			_overviewMetadata.clear();
+		initNetworkState(true, cacheMetadata);
 		return _init;
 	},
 
