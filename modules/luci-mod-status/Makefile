@@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
 LUCI_TITLE:=LuCI Status Pages
 LUCI_DEPENDS:=+rpcd-mod-luci +luci-base +libiwinfo +rpcd-mod-iwinfo +rpcd-mod-ucode +ucode +ucode-mod-fs
 
-PKG_RELEASE:=31
+PKG_RELEASE:=32
 PKG_BUILD_DEPENDS:=iwinfo
 PKG_LICENSE:=Apache-2.0
 

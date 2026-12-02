@@ -15,6 +15,9 @@
 				"/proc/net/arp": [
 					"read"
 				],
+				"/proc/*/net/arp": [
+					"read"
+				],
 				"/www/luci-static/resources/view/status/include": [
 					"list"
 				]
@@ -41,7 +44,8 @@
 				"luci.client-limits": [
 					"settings",
 					"list",
-					"counts"
+					"counts",
+					"arp"
 				]
 			},
 			"uci": [

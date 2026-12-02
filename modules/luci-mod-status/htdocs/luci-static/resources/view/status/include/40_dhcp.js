@@ -25,6 +25,9 @@ const callClientLimits = rpc.declare({
 const callClientCounts = rpc.declare({
  object: 'luci.client-limits', method: 'counts', params: ['addresses'], expect: { '': {} }
 });
+const callClientArp = rpc.declare({
+ object: 'luci.client-limits', method: 'arp', expect: { '': {} }
+});
 const callSetClientLimit = rpc.declare({
  object: 'luci.client-limits', method: 'set',
  params: ['mac', 'upload_bytes_per_sec', 'download_bytes_per_sec', 'connections'],
@@ -431,7 +434,8 @@ return baseclass.extend({
 			hints,
 			L.hasSystemFeature('ufpd') ? callUfpList() : null,
 			L.resolveDefault(statuscache.get('client-limits.settings', callClientSettings, 30000), { limits: {} }),
-			L.resolveDefault(fs.read('/proc/net/arp'), ''),
+			L.resolveDefault(callClientArp(), null).then(res =>
+				typeof res?.data == 'string' ? res.data : L.resolveDefault(fs.read('/proc/net/arp'), '')),
 			L.resolveDefault(clienttraffic.snapshot(), {}),
 			uci.load('dhcp'),
 			L.resolveDefault(uci.load('luci'))

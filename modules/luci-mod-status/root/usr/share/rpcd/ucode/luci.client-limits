@@ -372,9 +372,23 @@ function rebind() {
  return {ok:!has_quotas(policies) || limits_apply(policies)};
 }
 
+function arp_table() {
+ const fd = open('/proc/net/arp', 'r');
+ if (!fd) return {data:''};
+ let lines = [];
+ for (let line = fd.read('line'); length(line); line = fd.read('line')) {
+  const row = trim(line), cols = split(row, /\s+/);
+  if (length(cols) == 6 && match(cols[2], /^0x[0-9a-fA-F]+$/) && (int(cols[2], 16) & 2))
+   push(lines, row);
+ }
+ fd.close();
+ return {data:join('\n', lines)};
+}
+
 return {'luci.client-limits': {
  settings:{args:{}, call:settings},
  counts:{args:{addresses:[]}, call:counts},
+ arp:{args:{}, call:arp_table},
  list:{args:{}, call:list_limits},
  set:{args:{mac:'', upload_bytes_per_sec:0, download_bytes_per_sec:0, connections:0}, call:set_limit},
  restore:{args:{only_pending:false}, call:restore},
