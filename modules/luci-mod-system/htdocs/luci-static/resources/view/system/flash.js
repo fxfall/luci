@@ -324,20 +324,79 @@ return view.extend({
 
 		const args = [];
 
-		for (let key in opts)
+		for (let key in opts) {
+			if ((key === 'skip_orig' || key === 'backup_pkgs') && (!opts.keep[0].checked || opts[key][0].disabled))
+				continue;
 			/* if checkbox == condition add args to sysupgrade */
 			if (opts[key][0].checked == opts[key][1])
 				args.push(opts[key][2]);
+		}
 
 		args.push('/tmp/firmware.bin');
 
-		/* Currently the sysupgrade rpc call will not return, hence no promise handling */
-		fs.exec('/sbin/sysupgrade', args);
+		const keep = opts['keep'][0].checked;
+		const startReconnect = function() {
+			if (keep)
+				ui.awaitReconnect(window.location.host);
+			else
+				ui.awaitReconnect('192.168.1.1', 'immortalwrt.lan');
+		};
 
-		if (opts['keep'][0].checked)
-			ui.awaitReconnect(window.location.host);
-		else
-			ui.awaitReconnect('192.168.1.1', 'immortalwrt.lan');
+		const showFlashError = function(msg) {
+			btn.firstChild.data = _('Flash image...');
+			ui.hideModal();
+			ui.addNotification(null, [
+				E('p', _('The sysupgrade command failed:')),
+				E('pre', {}, [ String(msg || 'unknown error') ])
+			], 'danger');
+		};
+
+		const awaitUpgradeShutdown = function() {
+			let offlineCount = 0;
+			const checkStep = function() {
+				fs.read('/tmp/sysupgrade.err').then(function(errText) {
+					const msg = (errText || '').trim();
+					if (msg) {
+						showFlashError(msg);
+						return;
+					}
+					offlineCount = 0;
+					window.setTimeout(checkStep, 1500);
+				}).catch(function(err) {
+					const errName = (err && err.name) || '';
+					if (errName === 'NotFoundError' || errName === 'PermissionError') {
+						/* Router is still alive (backup/staging in progress), wait before reconnecting */
+						offlineCount = 0;
+						window.setTimeout(checkStep, 1500);
+						return;
+					}
+					offlineCount++;
+					if (offlineCount >= 2) {
+						startReconnect();
+						return;
+					}
+					window.setTimeout(checkStep, 1500);
+				});
+			};
+			window.setTimeout(checkStep, 1500);
+		};
+
+		fs.exec('/usr/libexec/luci-sysupgrade-start', args).then(function(res) {
+			if (res && res.code != 0) {
+				showFlashError((res.stderr || res.stdout || '').trim() || ('exit code ' + res.code));
+				return;
+			}
+			awaitUpgradeShutdown();
+		}).catch(function(err) {
+			const errName = (err && err.name) || '';
+			if (errName === 'NotFoundError' || errName === 'PermissionError') {
+				/* Fallback for older systems without luci-sysupgrade-start */
+				fs.exec('/sbin/sysupgrade', args);
+				startReconnect();
+				return;
+			}
+			showFlashError((err && err.message) || err);
+		});
 	},
 
 	handleBackupList(ev) {

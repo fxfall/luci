@@ -155,7 +155,8 @@
 				"/proc/mtd": [ "read" ],
 				"/proc/partitions": [ "read" ],
 				"/proc/sys/kernel/hostname": [ "read" ],
-				"/sbin/sysupgrade --list-backup": [ "exec" ]
+				"/sbin/sysupgrade --list-backup": [ "exec" ],
+				"/tmp/sysupgrade.err": [ "read" ]
 			},
 			"ubus": {
 				"file": [ "exec", "read", "stat" ]
@@ -181,7 +182,8 @@
 				"/sbin/sysupgrade --test /tmp/firmware.bin": [ "exec" ],
 				"/sbin/sysupgrade /tmp/firmware.bin": [ "exec" ],
 				"/tmp/backup.tar.gz": [ "write" ],
-				"/tmp/firmware.bin": [ "write" ]
+				"/tmp/firmware.bin": [ "write" ],
+				"/usr/libexec/luci-sysupgrade-start": [ "exec" ]
 			},
 			"ubus": {
 				"file": [ "exec", "remove", "write" ],

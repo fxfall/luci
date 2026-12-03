@@ -1,0 +1,115 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Async sysupgrade launcher for LuCI (luci-mod-system).
+# Detaches /sbin/sysupgrade from rpcd's file.exec pipe and 30s SIGKILL timer,
+# returns immediately after strict argument validation, and records any early
+# pre-flash failure to /tmp/sysupgrade.err for flash.js to surface.
+
+set -u
+
+SYSUPGRADE_BIN="${LUCI_SYSUPGRADE_BIN:-/sbin/sysupgrade}"
+ALLOWED_IMG="${LUCI_SYSUPGRADE_ALLOWED_IMG:-/tmp/firmware.bin}"
+ERR_FILE="${LUCI_SYSUPGRADE_ERR:-/tmp/sysupgrade.err}"
+LOG_FILE="${LUCI_SYSUPGRADE_LOG:-/tmp/sysupgrade.log}"
+LOCK_DIR="${LUCI_SYSUPGRADE_LOCK:-/tmp/sysupgrade.start.lock}"
+PRISM_INIT="${LUCI_SYSUPGRADE_PRISM_INIT:-/etc/init.d/prism}"
+
+if [ "$#" -lt 1 ] || [ "$#" -gt 6 ]; then
+	echo "invalid argument count" >&2
+	exit 2
+fi
+
+idx=0
+total="$#"
+img=""
+for arg in "$@"; do
+	idx=$((idx + 1))
+	if [ "$idx" -eq "$total" ]; then
+		img="$arg"
+		if [ "$img" != "$ALLOWED_IMG" ]; then
+			echo "invalid firmware image path" >&2
+			exit 2
+		fi
+	else
+		case "$arg" in
+			-n|-u|-k|--force) ;;
+			*)
+				echo "unsupported sysupgrade option: $arg" >&2
+				exit 2
+				;;
+		esac
+	fi
+done
+
+if [ ! -f "$img" ] || [ ! -s "$img" ]; then
+	echo "firmware image missing or empty: $img" >&2
+	exit 1
+fi
+
+if [ ! -x "$SYSUPGRADE_BIN" ]; then
+	echo "sysupgrade binary not executable: $SYSUPGRADE_BIN" >&2
+	exit 1
+fi
+
+if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+	old_pid=""
+	[ -f "$LOCK_DIR/pid" ] && old_pid="$(cat "$LOCK_DIR/pid" 2>/dev/null || true)"
+	case "$old_pid" in
+		''|*[!0-9]*) old_pid="" ;;
+	esac
+	if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then
+		echo "sysupgrade already in progress (pid=$old_pid)" >&2
+		exit 1
+	fi
+	rm -rf "$LOCK_DIR" 2>/dev/null || true
+	if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+		echo "failed to acquire sysupgrade lock" >&2
+		exit 1
+	fi
+fi
+
+rm -f "$ERR_FILE" "${ERR_FILE}.tmp" "$LOG_FILE" 2>/dev/null || true
+
+WORKER_SCRIPT='
+sysupgrade_bin="$1"
+err_file="$2"
+log_file="$3"
+lock_dir="$4"
+prism_init="$5"
+shift 5
+
+echo "$$" > "$lock_dir/pid" 2>/dev/null || true
+
+prism_was_running=0
+if [ -x "$prism_init" ] && pgrep -f "/var/run/prism/config.yaml" >/dev/null 2>&1; then
+	prism_was_running=1
+	"$prism_init" stop </dev/null >/dev/null 2>&1 || true
+fi
+
+"$sysupgrade_bin" "$@" </dev/null >"$log_file" 2>&1
+rc=$?
+if [ "$rc" -ne 0 ]; then
+	{
+		printf "sysupgrade failed (exit=%s)\n" "$rc"
+		if [ -s "$log_file" ]; then
+			tail -n 20 "$log_file"
+		fi
+	} > "${err_file}.tmp" 2>/dev/null && mv -f "${err_file}.tmp" "$err_file" 2>/dev/null || true
+	rm -rf "$lock_dir" 2>/dev/null || true
+	if [ "$prism_was_running" -eq 1 ] && [ -x "$prism_init" ]; then
+		"$prism_init" start </dev/null >/dev/null 2>&1 || true
+	fi
+	exit "$rc"
+fi
+
+rm -rf "$lock_dir" 2>/dev/null || true
+exit 0
+'
+
+if command -v setsid >/dev/null 2>&1; then
+	setsid /bin/sh -c "$WORKER_SCRIPT" _ "$SYSUPGRADE_BIN" "$ERR_FILE" "$LOG_FILE" "$LOCK_DIR" "$PRISM_INIT" "$@" </dev/null >/dev/null 2>&1 &
+else
+	/bin/sh -c "$WORKER_SCRIPT" _ "$SYSUPGRADE_BIN" "$ERR_FILE" "$LOG_FILE" "$LOCK_DIR" "$PRISM_INIT" "$@" </dev/null >/dev/null 2>&1 &
+fi
+
+exit 0
