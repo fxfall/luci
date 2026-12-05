@@ -5,6 +5,7 @@
 'require rpc';
 'require fs';
 'require ui';
+'require poll';
 
 const isReadonlyView = !L.hasViewPermission();
 
@@ -309,7 +310,10 @@ return view.extend({
 
 				ui.showModal(_('Flash image?'), body);
 			}, this, ev.target))
-			.catch(function(e) { ui.addNotification(null, E('p', e.message)) })
+			.catch(function(e) {
+				ui.hideModal();
+				ui.addNotification(null, E('p', e.message));
+			})
 			.finally(L.bind(function(btn) {
 				btn.firstChild.data = _('Flash image...');
 			}, this, ev.target));
@@ -317,6 +321,9 @@ return view.extend({
 
 	handleSysupgradeConfirm(btn, opts, ev) {
 		btn.firstChild.data = _('Flashing…');
+
+		if (poll.active())
+			poll.stop();
 
 		ui.showModal(_('Flashing…'), [
 			E('p', { 'class': 'spinning' }, _('The system is flashing now.<br /> DO NOT POWER OFF THE DEVICE!<br /> Wait a few minutes before you try to reconnect. It might be necessary to renew the address of your computer to reach the device again, depending on your settings.'))
@@ -345,14 +352,25 @@ return view.extend({
 		const showFlashError = function(msg) {
 			btn.firstChild.data = _('Flash image...');
 			ui.hideModal();
+			if (!poll.active())
+				poll.start();
 			ui.addNotification(null, [
 				E('p', _('The sysupgrade command failed:')),
 				E('pre', {}, [ String(msg || 'unknown error') ])
 			], 'danger');
 		};
 
+		const probeHttpAlive = function() {
+			const proto = (window.location.protocol === 'https:') ? 'https' : 'http';
+			return ui.pingDevice(proto, window.location.host).then(
+				function() { return true; },
+				function() { return false; }
+			);
+		};
+
 		const awaitUpgradeShutdown = function() {
 			let offlineCount = 0;
+			let missingLockCount = 0;
 			const checkStep = function() {
 				fs.read('/tmp/sysupgrade.err').then(function(errText) {
 					const msg = (errText || '').trim();
@@ -361,21 +379,53 @@ return view.extend({
 						return;
 					}
 					offlineCount = 0;
+					missingLockCount = 0;
 					window.setTimeout(checkStep, 1500);
 				}).catch(function(err) {
 					const errName = (err && err.name) || '';
 					if (errName === 'NotFoundError' || errName === 'PermissionError') {
-						/* Router is still alive (backup/staging in progress), wait before reconnecting */
+						/* Router rpcd is still alive; verify background worker lock is still present */
 						offlineCount = 0;
+						fs.stat('/tmp/sysupgrade.start.lock').then(function() {
+							missingLockCount = 0;
+							window.setTimeout(checkStep, 1500);
+						}).catch(function(lockErr) {
+							const lockErrName = (lockErr && lockErr.name) || '';
+							if (lockErrName === 'NotFoundError') {
+								missingLockCount++;
+								if (missingLockCount >= 6) {
+									probeHttpAlive().then(function(alive) {
+										if (!alive) {
+											startReconnect();
+											return;
+										}
+										fs.read('/tmp/sysupgrade.err').then(function(finalErr) {
+											showFlashError((finalErr || '').trim() || _('Sysupgrade worker exited without starting firmware upgrade.'));
+										}).catch(function() {
+											showFlashError(_('Sysupgrade worker exited without starting firmware upgrade.'));
+										});
+									});
+									return;
+								}
+							}
+							window.setTimeout(checkStep, 1500);
+						});
+						return;
+					}
+					/* Confirm HTTP is truly down before starting awaitReconnect */
+					probeHttpAlive().then(function(alive) {
+						if (alive) {
+							offlineCount = 0;
+							window.setTimeout(checkStep, 1500);
+							return;
+						}
+						offlineCount++;
+						if (offlineCount >= 2) {
+							startReconnect();
+							return;
+						}
 						window.setTimeout(checkStep, 1500);
-						return;
-					}
-					offlineCount++;
-					if (offlineCount >= 2) {
-						startReconnect();
-						return;
-					}
-					window.setTimeout(checkStep, 1500);
+					});
 				});
 			};
 			window.setTimeout(checkStep, 1500);

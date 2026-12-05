@@ -156,7 +156,8 @@
 				"/proc/partitions": [ "read" ],
 				"/proc/sys/kernel/hostname": [ "read" ],
 				"/sbin/sysupgrade --list-backup": [ "exec" ],
-				"/tmp/sysupgrade.err": [ "read" ]
+				"/tmp/sysupgrade.err": [ "read" ],
+				"/tmp/sysupgrade.start.lock": [ "list" ]
 			},
 			"ubus": {
 				"file": [ "exec", "read", "stat" ]

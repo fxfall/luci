@@ -1,18 +1,122 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
-# Async sysupgrade launcher for LuCI (luci-mod-system).
-# Detaches /sbin/sysupgrade from rpcd's file.exec pipe and 30s SIGKILL timer,
-# returns immediately after strict argument validation, and records any early
-# pre-flash failure to /tmp/sysupgrade.err for flash.js to surface.
+# Async sysupgrade launcher & detached worker for LuCI (luci-mod-system).
+# Re-executes this script file directly (never `sh -c <inline_script>`) so
+# /proc/<pid>/cmdline never contains service match strings (e.g. pgrep -f),
+# detaches /sbin/sysupgrade from rpcd's file.exec pipe and 30s SIGKILL timer,
+# normalizes umask/PATH inherited from rpcd, and records any pre-flash failure
+# to /tmp/sysupgrade.err for flash.js to surface.
 
 set -u
 
+export PATH="/usr/sbin:/usr/bin:/sbin:/bin"
+umask 0022
+
+SELF_BIN="$0"
 SYSUPGRADE_BIN="${LUCI_SYSUPGRADE_BIN:-/sbin/sysupgrade}"
 ALLOWED_IMG="${LUCI_SYSUPGRADE_ALLOWED_IMG:-/tmp/firmware.bin}"
 ERR_FILE="${LUCI_SYSUPGRADE_ERR:-/tmp/sysupgrade.err}"
 LOG_FILE="${LUCI_SYSUPGRADE_LOG:-/tmp/sysupgrade.log}"
 LOCK_DIR="${LUCI_SYSUPGRADE_LOCK:-/tmp/sysupgrade.start.lock}"
 PRISM_INIT="${LUCI_SYSUPGRADE_PRISM_INIT:-/etc/init.d/prism}"
+PRISM_RUNTIME_DIR="${LUCI_SYSUPGRADE_PRISM_RUNTIME:-/var/run/prism}"
+
+is_prism_core_running() {
+	local p comm
+	for p in $(pgrep -f "[-][d] ${PRISM_RUNTIME_DIR} [-][f] ${PRISM_RUNTIME_DIR}/[c]onfig[.]yaml" 2>/dev/null || true); do
+		[ "$p" != "$$" ] && [ "$p" != "${PPID:-0}" ] || continue
+		if [ -r "/proc/$p/comm" ]; then
+			comm="$(cat "/proc/$p/comm" 2>/dev/null || true)"
+			case "$comm" in
+				sh|ash|bash|busybox|pgrep|pkill|prism-ctl|luci-sysupgrade*) continue ;;
+			esac
+		fi
+		return 0
+	done
+	return 1
+}
+
+is_system_upgrading() {
+	[ "${LUCI_SYSUPGRADE_TEST_NO_SHUTDOWN_CHECK:-0}" != "1" ] || return 1
+	[ "$(cat /proc/1/comm 2>/dev/null || true)" = "upgraded" ] && return 0
+	if [ "${HAD_UBUS_SOCK:-0}" -eq 1 ] && \
+	   [ ! -S /var/run/ubus/ubus.sock ] && [ ! -S /var/run/ubus.sock ] && \
+	   ! pgrep -x ubusd >/dev/null 2>&1; then
+		return 0
+	fi
+	return 1
+}
+
+run_worker() {
+	HAD_UBUS_SOCK=0
+	if [ -S /var/run/ubus/ubus.sock ] || [ -S /var/run/ubus.sock ]; then
+		HAD_UBUS_SOCK=1
+	fi
+
+	printf '%s\n' "$$" > "$LOCK_DIR/pid" 2>/dev/null || true
+
+	prism_was_running=0
+	err_recorded=0
+
+	record_failure() {
+		local reason="$1"
+		[ "$err_recorded" -eq 0 ] || return 0
+		if is_system_upgrading; then
+			rm -rf "$LOCK_DIR" 2>/dev/null || true
+			return 0
+		fi
+		err_recorded=1
+		{
+			printf "%s\n" "$reason"
+			if [ -s "$LOG_FILE" ]; then
+				tail -n 20 "$LOG_FILE"
+			fi
+		} > "${ERR_FILE}.tmp" 2>/dev/null && {
+			chmod 0644 "${ERR_FILE}.tmp" 2>/dev/null || true
+			mv -f "${ERR_FILE}.tmp" "$ERR_FILE" 2>/dev/null || true
+		}
+		rm -rf "$LOCK_DIR" 2>/dev/null || true
+		if [ "$prism_was_running" -eq 1 ] && [ -x "$PRISM_INIT" ] && ! is_system_upgrading; then
+			"$PRISM_INIT" start </dev/null >/dev/null 2>&1 || true
+		fi
+	}
+
+	child_pid=""
+	trap '
+		[ -n "$child_pid" ] && kill -TERM "$child_pid" 2>/dev/null || true
+		record_failure "sysupgrade worker interrupted by signal"
+		exit 143
+	' HUP INT TERM
+
+	if [ -x "$PRISM_INIT" ] && is_prism_core_running; then
+		prism_was_running=1
+		"$PRISM_INIT" stop </dev/null >/dev/null 2>&1 || true
+	fi
+
+	"$SYSUPGRADE_BIN" "$@" </dev/null >"$LOG_FILE" 2>&1 &
+	child_pid=$!
+	wait "$child_pid"
+	rc=$?
+	child_pid=""
+	trap - HUP INT TERM
+
+	if [ "$rc" -ne 0 ]; then
+		sleep 1
+		if is_system_upgrading; then
+			rm -rf "$LOCK_DIR" 2>/dev/null || true
+			exit 0
+		fi
+		record_failure "sysupgrade failed (exit=$rc)"
+		exit "$rc"
+	fi
+
+	rm -rf "$LOCK_DIR" 2>/dev/null || true
+	exit 0
+}
+
+if [ "${LUCI_SYSUPGRADE_WORKER:-0}" = "1" ]; then
+	run_worker "$@"
+fi
 
 if [ "$#" -lt 1 ] || [ "$#" -gt 6 ]; then
 	echo "invalid argument count" >&2
@@ -70,46 +174,12 @@ fi
 
 rm -f "$ERR_FILE" "${ERR_FILE}.tmp" "$LOG_FILE" 2>/dev/null || true
 
-WORKER_SCRIPT='
-sysupgrade_bin="$1"
-err_file="$2"
-log_file="$3"
-lock_dir="$4"
-prism_init="$5"
-shift 5
-
-echo "$$" > "$lock_dir/pid" 2>/dev/null || true
-
-prism_was_running=0
-if [ -x "$prism_init" ] && pgrep -f "/var/run/prism/config.yaml" >/dev/null 2>&1; then
-	prism_was_running=1
-	"$prism_init" stop </dev/null >/dev/null 2>&1 || true
-fi
-
-"$sysupgrade_bin" "$@" </dev/null >"$log_file" 2>&1
-rc=$?
-if [ "$rc" -ne 0 ]; then
-	{
-		printf "sysupgrade failed (exit=%s)\n" "$rc"
-		if [ -s "$log_file" ]; then
-			tail -n 20 "$log_file"
-		fi
-	} > "${err_file}.tmp" 2>/dev/null && mv -f "${err_file}.tmp" "$err_file" 2>/dev/null || true
-	rm -rf "$lock_dir" 2>/dev/null || true
-	if [ "$prism_was_running" -eq 1 ] && [ -x "$prism_init" ]; then
-		"$prism_init" start </dev/null >/dev/null 2>&1 || true
-	fi
-	exit "$rc"
-fi
-
-rm -rf "$lock_dir" 2>/dev/null || true
-exit 0
-'
-
 if command -v setsid >/dev/null 2>&1; then
-	setsid /bin/sh -c "$WORKER_SCRIPT" _ "$SYSUPGRADE_BIN" "$ERR_FILE" "$LOG_FILE" "$LOCK_DIR" "$PRISM_INIT" "$@" </dev/null >/dev/null 2>&1 &
+	LUCI_SYSUPGRADE_WORKER=1 setsid "$SELF_BIN" "$@" </dev/null >/dev/null 2>&1 &
 else
-	/bin/sh -c "$WORKER_SCRIPT" _ "$SYSUPGRADE_BIN" "$ERR_FILE" "$LOG_FILE" "$LOCK_DIR" "$PRISM_INIT" "$@" </dev/null >/dev/null 2>&1 &
+	LUCI_SYSUPGRADE_WORKER=1 "$SELF_BIN" "$@" </dev/null >/dev/null 2>&1 &
 fi
+worker_pid=$!
+printf '%s\n' "$worker_pid" > "$LOCK_DIR/pid" 2>/dev/null || true
 
 exit 0
