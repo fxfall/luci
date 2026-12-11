@@ -6,6 +6,7 @@ const CONFIG = 'client_limits';
 const MAX_RATE = 1048576000;
 const LIMITS = '/proc/net/nf_conntrack_client_limits';
 const IP_COUNTS = '/proc/net/nf_conntrack_ip_count';
+const ZTE_CLIENT_LIMITS = '/usr/sbin/zte-client-limits';
 const ZTE_CORE = '/usr/sbin/zte-core';
 const NPU_CTL_DEV = '/dev/zx279133-ctl';
 let stored_cache = null;
@@ -116,13 +117,20 @@ function limits_apply(policies) {
  return true;
 }
 
+function ctl_cmd_prefix() {
+ if (access(ZTE_CLIENT_LIMITS, 'x')) return ZTE_CLIENT_LIMITS;
+ if (access(ZTE_CORE, 'x')) return `${ZTE_CORE} client-limits`;
+ return null;
+}
+
 function ctl_available() {
- return !!(access(ZTE_CORE, 'x') && stat(NPU_CTL_DEV));
+ return !!(ctl_cmd_prefix() && stat(NPU_CTL_DEV));
 }
 
 function ctl_runtime() {
- if (!ctl_available()) return null;
- const fd = popen(`${ZTE_CORE} client-limits list 2>/dev/null`, 'r');
+ const pfx = ctl_cmd_prefix();
+ if (!pfx || !stat(NPU_CTL_DEV)) return null;
+ const fd = popen(`${pfx} list 2>/dev/null`, 'r');
  if (!fd) return null;
  const text = fd.read('all');
  const status = fd.close();
@@ -261,7 +269,9 @@ function ctl_set(mac, up, down, burst) {
  if (!ctl_available()) return null;
  if (!valid_mac(mac) || !valid_number(up, MAX_RATE) || !valid_number(down, MAX_RATE))
   return false;
- let cmd = `${ZTE_CORE} client-limits set ${mac} ${up} ${down}`;
+ const pfx = ctl_cmd_prefix();
+ if (!pfx) return null;
+ let cmd = `${pfx} set ${mac} ${up} ${down}`;
  if (burst != null) {
   if (!valid_number(burst, 4294967295)) return false;
   cmd += ` ${burst}`;
