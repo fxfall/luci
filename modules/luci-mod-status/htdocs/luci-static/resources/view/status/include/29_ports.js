@@ -402,6 +402,18 @@ function renderNetworksTooltip(pmap) {
 	return E([], res);
 }
 
+function parseBoardJSON(raw) {
+	if (!raw)
+		return {};
+	try {
+		const parsed = JSON.parse(raw);
+		return L.isObject(parsed) ? parsed : {};
+	}
+	catch (e) {
+		return {};
+	}
+}
+
 return baseclass.extend({
 	title: _('Port status'),
 
@@ -415,7 +427,7 @@ return baseclass.extend({
 		]).then((data) => {
 			/* Get all known port names from builtin ports or board.json */
 			const builtinPorts = data[0] || [];
-			const board = JSON.parse(data[1] || '{}');
+			const board = parseBoardJSON(data[1]);
 			const allPorts = new Set();
 
 			/* Collect port names from builtin ethernet ports */
@@ -460,7 +472,7 @@ return baseclass.extend({
 		if (L.hasSystemFeature('swconfig'))
 			return null;
 
-		const board = JSON.parse(data[1]),
+		const board = parseBoardJSON(data[1]),
 		      port_map = buildInterfaceMapping(data[2], data[3]),
 		      pseMap = data[5] || {};
 		let known_ports = [];
