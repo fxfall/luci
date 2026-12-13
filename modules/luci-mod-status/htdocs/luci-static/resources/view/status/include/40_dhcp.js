@@ -39,20 +39,29 @@ const callUfpList = rpc.declare({
 	method: 'fingerprint',
 });
 
+const callMeshDashboard = rpc.declare({
+	object: 'luci.zte_mesh',
+	method: 'get_dashboard',
+	expect: { '': {} }
+});
+
 return baseclass.extend({
 	title: _('Online Hosts'),
 	deferFirstLoad: true,
 	disableCache: true,
 
 	// Optional enhancement: never load the helper or query OUIs without the package.
-	renderHostname(host, mac, fnos) {
-		const node = E('span', { 'style': 'display:block;text-align:left' }, [ document.createTextNode(host || '-') ]);
+	renderHostname(host, mac, fnos, badgeEl) {
+		const node = E('span', { 'style': 'display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;text-align:left' }, [
+			E('span', {}, [ document.createTextNode(host || '-') ]),
+			badgeEl || ''
+		]);
 		if (!L.hasSystemFeature('oui'))
 			return node;
 		if (!this.ouiLoader) {
 			this.ouiLoader = Promise.all([L.resolveDefault(uci.load('oui')), new Promise(function(resolve) {
 				const script = document.createElement('script');
-				script.src = L.resource('oui/oui.js') + '?v=10';
+				script.src = L.resource('oui/oui.js') + '?v=11';
 				script.onload = function() { resolve(window.luciOUI); };
 				script.onerror = function() { resolve(null); };
 				document.head.appendChild(script);
@@ -437,14 +446,31 @@ return baseclass.extend({
 			L.resolveDefault(callClientArp(), null).then(res =>
 				typeof res?.data == 'string' ? res.data : L.resolveDefault(fs.read('/proc/net/arp'), '')),
 			L.resolveDefault(clienttraffic.snapshot(), {}),
+			L.resolveDefault(statuscache.get('zte-mesh.dashboard', callMeshDashboard, 10000), null),
 			uci.load('dhcp'),
 			L.resolveDefault(uci.load('luci'))
 		]);
 	},
 
-	render([dhcp_leases, host_hints, ufp_list, client_limits, arp, traffic]) {
+	render([dhcp_leases, host_hints, ufp_list, client_limits, arp, traffic, mesh_dash]) {
 		this.rateData = traffic;
 		this.clientLimits = client_limits?.limits || {};
+		this.meshNodesByMac = {};
+		this.meshClientVia = {};
+		if (mesh_dash && Array.isArray(mesh_dash.nodes)) {
+			for (const mn of mesh_dash.nodes) {
+				if (mn.role !== 'agent')
+					continue;
+				const mmac = String(mn.al_mac || mn.br_mac || '').toUpperCase();
+				if (mmac)
+					this.meshNodesByMac[mmac] = mn;
+				for (const mc of (mn.clients || [])) {
+					const cmac = String(mc.mac || '').toUpperCase();
+					if (cmac && !this.meshClientVia[cmac])
+						this.meshClientVia[cmac] = mn;
+				}
+			}
+		}
 		this.initRatePolling(Number(traffic?.next_poll_ms) || Number(traffic?.interval_ms) || 3000);
 		if (L.hasSystemFeature('dnsmasq') || L.hasSystemFeature('odhcpd'))
 			return this.renderLeases(dhcp_leases, host_hints, ufp_list, arp);
@@ -768,18 +794,35 @@ return baseclass.extend({
 
 		this.initLeaseTable(table);
 		cbi_update_table(table, visibleClients.map(client => {
-			const hint = machints.find(h => h[0].toUpperCase() == client.macaddr);
-			const host = client.hostname || hint?.[1];
+			const macUp = String(client.macaddr || '').toUpperCase();
+			const meshNode = this.meshNodesByMac?.[macUp] || null;
+			const meshVia = !meshNode ? (this.meshClientVia?.[macUp] || null) : null;
+			const hint = machints.find(h => h[0].toUpperCase() == macUp);
+			const host = (meshNode ? (meshNode.alias || meshNode.model) : null) || client.hostname || hint?.[1];
 			const vendor = macaddr?.[client.macaddr?.toLowerCase()]?.vendor;
 			const online = this.isClientOnline(client, onlineMACs, onlineIPs);
 			const status = online ? '在线' : '离线';
+			let meshBadge = null;
+			if (meshNode) {
+				meshBadge = E('a', {
+					'href': L.url('admin/network/zte-mesh'),
+					'title': 'Mesh 子节点 (' + (meshNode.backhaul_port ? (meshNode.backhaul_port + ' · ') : '') + (meshNode.link_tx_mbps >= 2400 ? '2.5G' : ((meshNode.link_tx_mbps || 1000) + 'M')) + ')',
+					'style': 'display:inline-flex;align-items:center;padding:1px 6px;border-radius:999px;font-size:11px;font-weight:600;text-decoration:none;background:rgba(5,150,105,0.12);color:#059669;white-space:nowrap'
+				}, [ 'Mesh 子路由' ]);
+			} else if (meshVia) {
+				meshBadge = E('a', {
+					'href': L.url('admin/network/zte-mesh'),
+					'title': '通过 Mesh 节点 ' + (meshVia.alias || meshVia.model) + ' 接入',
+					'style': 'display:inline-flex;align-items:center;padding:1px 6px;border-radius:999px;font-size:11px;font-weight:500;text-decoration:none;background:rgba(37,99,235,0.10);color:#2563eb;white-space:nowrap'
+				}, [ '经由 ' + (meshVia.alias || meshVia.model || 'Mesh') ]);
+			}
 			const columns = [
 				[online ? 1 : 0, E('span', {
 					'class': 'luci-client-online',
 					'role': 'img', 'aria-label': status, 'title': status,
 					'style': 'display:inline-block;width:10px;height:10px;border-radius:50%;background-color:' + (online ? '#28a745' : '#dc3545')
 				})],
-				this.renderHostname(host, client.macaddr, false),
+				this.renderHostname(host, client.macaddr, meshNode ? { isRouter: true } : false, meshBadge),
 				client.ipaddrs.length ? E('div', {}, client.ipaddrs.map(ipaddr =>
 					E('div', client.activeAddresses.includes(this.normalizeRateAddress(ipaddr)) ? {} : { 'style': 'opacity:.55', 'title': '租约已过期' },
 						ipaddr))) : '-',
