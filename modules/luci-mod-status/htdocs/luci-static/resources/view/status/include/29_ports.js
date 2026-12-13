@@ -38,10 +38,13 @@ function queryPoEPorts() {
 		if (!L.isObject(res))
 			return null;
 
-		if (!res.present) {
+		if (res.present === false) {
 			poeHardwarePresent = false;
 			return null;
 		}
+
+		if (res.present !== true)
+			return null;
 
 		poeHardwarePresent = true;
 		return L.isObject(res.ports) ? res.ports : null;
@@ -469,7 +472,7 @@ return baseclass.extend({
 	},
 
 	render(data) {
-		if (L.hasSystemFeature('swconfig'))
+		if (L.hasSystemFeature('swconfig') || !Array.isArray(data))
 			return null;
 
 		const board = parseBoardJSON(data[1]),
