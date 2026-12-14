@@ -1938,6 +1938,12 @@ body.modal-overlay-active #modal_overlay {
 	border-radius: 4px;
 	box-shadow: 1px 1px 1px var(--border-color-low);
 	white-space: unset;
+	transition: opacity .24s ease;
+}
+
+.alert-message.fade-out {
+	opacity: 0;
+	pointer-events: none;
 }
 
 .alert-message .close {
@@ -2580,11 +2586,13 @@ div.cbi-value var.cbi-tooltip-container,
 }
 
 .fade-in {
-	animation: fade-in .4s ease;
+	animation: fade-in .24s ease;
 }
 
 .fade-out {
-	animation: fade-out .4s ease;
+	animation: fade-out .24s ease forwards;
+	opacity: 0;
+	pointer-events: none;
 }
 
 .assoclist .ifacebadge {

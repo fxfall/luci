@@ -3267,54 +3267,59 @@ const UIFileUpload = UIElement.extend(/** @lends LuCI.ui.FileUpload.prototype */
 	 * @param {Event} ev
 	 */
 	handleCreateDirectory(path, ev) {
-		const container = E('div', { 'class': 'uci-dialog' });
-
+		const errEl = E('div', { 'class': 'alert-message warning', 'style': 'display:none' });
 		const input = E('input', {
 			'type': 'text',
-			'placeholder': _('Directory name'),
-			'style': 'margin-right: 0.5em'
+			'class': 'cbi-input-text',
+			'placeholder': _('Directory name')
 		});
+
+		const cancelBtn = E('button', {
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-neutral',
+			'click': () => UI.prototype.hideModal()
+		}, _('Cancel'));
 
 		const okBtn = E('button', {
 			'type': 'button',
-			'class': 'btn cbi-button',
-			'click': async () => {
-				var directoryName = input.value.trim();
-				if (!directoryName) {
-					alert(_('Directory name cannot be empty.'));
+			'class': 'btn cbi-button cbi-button-positive',
+			'click': UI.prototype.createHandlerFn(this, async () => {
+				const directoryName = input.value.trim();
+				if (!directoryName || directoryName.indexOf('/') !== -1) {
+					errEl.textContent = _('Directory name cannot be empty.');
+					errEl.style.display = '';
+					input.focus();
 					return;
 				}
 
+				errEl.style.display = 'none';
 				try {
-					// Assume current upload path (you may need to retrieve or set this yourself)
-					var basePath = path || '/tmp';
-					var fullPath = basePath + '/' + directoryName;
+					const basePath = path || '/tmp';
+					const fullPath = basePath + '/' + directoryName;
 
-					await fs.exec('mkdir', ['-p', fullPath]).then(L.bind((path, ev) => {
-						return this.handleSelect(path, null, ev);
+					await fs.exec('mkdir', ['-p', fullPath]).then(L.bind((p, e) => {
+						return this.handleSelect(p, null, e);
 					}, this, path, ev));
-				} catch (err) {
-					UI.prototype.addTimeLimitedNotification(_('Error'), E('p', _('Failed to create directory: %s').format(err.message)), 5000, 'error');
-				} finally {
 					UI.prototype.hideModal();
+				} catch (err) {
+					errEl.textContent = _('Failed to create directory: %s').format(err.message);
+					errEl.style.display = '';
 				}
-			}
+			})
 		}, _('OK'));
 
-		var cancelBtn = E('button', {
-			'type': 'button',
-			'class': 'btn cbi-button',
-			'click': () => UI.prototype.hideModal(),
-		}, _('Cancel'));
-
-        container.appendChild(input);
-        container.appendChild(okBtn);
-        container.appendChild(cancelBtn);
-
-
 		UI.prototype.showModal(_('Create Directory'), [
-			container
-		]);
+			errEl,
+			E('div', { 'class': 'cbi-map' }, [
+				E('div', { 'class': 'cbi-section' }, [
+					E('div', { 'class': 'cbi-value' }, [
+						E('label', { 'class': 'cbi-value-title' }, _('Directory name')),
+						E('div', { 'class': 'cbi-value-field' }, [ input ])
+					])
+				])
+			]),
+			E('div', { 'class': 'button-row' }, [ cancelBtn, ' ', okBtn ])
+		], 'cbi-modal');
 	},
 
 	/**
@@ -4258,7 +4263,7 @@ const UI = baseclass.extend(/** @lends LuCI.ui.prototype */ {
 	 */
 	cancelModal(ev) {
 		if (ev.key == 'Escape') {
-			const btn = modalDiv.querySelector('.right > button, .right > .btn, .button-row > .btn');
+			const btn = modalDiv.querySelector('.right > button, .right > .btn, .button-row > button, .button-row > .btn');
 
 			if (btn)
 				btn.click();
@@ -4365,26 +4370,38 @@ const UI = baseclass.extend(/** @lends LuCI.ui.prototype */ {
 	 * @returns {Node}
 	 * Returns a DOM Node representing the notification banner element.
 	 */
+	dismissNotification(node) {
+		if (!node || !node.parentNode || node.getAttribute('data-dismissing') === '1')
+			return;
+
+		node.setAttribute('data-dismissing', '1');
+		const removeNode = () => {
+			if (node.parentNode)
+				node.parentNode.removeChild(node);
+		};
+
+		node.addEventListener('transitionend', removeNode, { once: true });
+		node.addEventListener('animationend', removeNode, { once: true });
+		node.classList.remove('fade-in');
+		node.classList.add('fade-out');
+		window.setTimeout(removeNode, 280);
+	},
+
 	addNotification(title, children, ...classes) {
 		const mc = document.querySelector('#maincontent') ?? document.body;
 		const msg = E('div', {
 			'class': 'alert-message fade-in',
-			'style': 'display:flex',
-			'transitionend': function(ev) {
-				const node = ev.currentTarget;
-				if (node.parentNode && node.classList.contains('fade-out'))
-					node.parentNode.removeChild(node);
-			}
+			'style': 'display:flex'
 		}, [
 			E('div', { 'style': 'flex:10' }),
 			E('div', { 'style': 'flex:1 1 auto; display:flex' }, [
 				E('button', {
+					'type': 'button',
 					'class': 'btn',
 					'style': 'margin-left:auto; margin-top:auto',
 					'click': function(ev) {
-						dom.parent(ev.target, '.alert-message').classList.add('fade-out');
-					},
-
+						UI.prototype.dismissNotification(dom.parent(ev.currentTarget, '.alert-message'));
+					}
 				}, [ _('Dismiss') ])
 			])
 		]);
@@ -4401,63 +4418,11 @@ const UI = baseclass.extend(/** @lends LuCI.ui.prototype */ {
 		return msg;
 	},
 
-	/**
-	 * Add a time-limited notification banner at the top of the current view.
-	 *
-	 * A notification banner is an alert message usually displayed at the
-	 * top of the current view, spanning the entire available width.
-	 * Notification banners will stay in place until dismissed by the user, or
-	 * it has expired.
-	 * Multiple banners may be shown at the same time.
-	 *
-	 * Additional CSS class names may be passed to influence the appearance of
-	 * the banner. Valid values for the classes depend on the underlying theme.
-	 *
-	 * @see LuCI.dom.content
-	 *
-	 * @param {string} [title]
-	 * The title of the notification banner. If `null`, no title element
-	 * will be rendered.
-	 *
-	 * @param {*} children
-	 * The contents to add to the notification banner. This should be a DOM
-	 * node or a document fragment in most cases. The value is passed as-is
-	 * to the `dom.content()` function - refer to its documentation for
-	 * applicable values.
-	 * 
-	 * @param {number} [timeout]
-	 * A millisecond value after which the notification will disappear
-	 * automatically. If omitted, the notification will remain until it receives
-	 * the click event.
-	 *
-	 * @param {...string} [classes]
-	 * A number of extra CSS class names which are set on the notification
-	 * banner element.
-	 *
-	 * @returns {Node}
-	 * Returns a DOM Node representing the notification banner element.
-	 */
 	addTimeLimitedNotification(title, children, timeout, ...classes) {
 		const msg = this.addNotification(title, children, ...classes);
 
-		/**
-		 * Set node parameters to fade the notification out after timeout.
-		 * @param {Element} element
-		 */
-		function fadeOutNotification(element) {
-			if (element) {
-				element.classList.add('fade-out');
-				element.classList.remove('fade-in');
-				setTimeout(() => {
-					if (element.parentNode) {
-						element.parentNode.removeChild(element);
-					}
-				});
-			}
-		}
-
 		if (typeof timeout === 'number' && timeout > 0) {
-			setTimeout(() => fadeOutNotification(msg), timeout);
+			window.setTimeout(() => UI.prototype.dismissNotification(msg), timeout);
 		}
 
 		return msg;

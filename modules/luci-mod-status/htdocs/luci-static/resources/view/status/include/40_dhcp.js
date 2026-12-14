@@ -131,12 +131,12 @@ return baseclass.extend({
   });
   const download = input('download', Number(policy.download_bytes_per_sec || 0) / 1048576);
   const upload = input('upload', Number(policy.upload_bytes_per_sec || 0) / 1048576);
-  const error = E('p', { 'role': 'alert', 'style': 'color:var(--error-color,#c00);display:none' });
+  const error = E('div', { 'class': 'alert-message warning', 'role': 'alert', 'style': 'display:none;margin-bottom:10px' });
   let save;
   const row = (label, control) => E('div', { 'class': 'cbi-value' }, [
    E('label', { 'class': 'cbi-value-title' }, label), E('div', { 'class': 'cbi-value-field' }, control)
   ]);
-  save = E('button', { 'class': 'cbi-button cbi-button-positive', 'click': () => {
+  save = E('button', { 'type': 'button', 'class': 'btn cbi-button cbi-button-positive', 'click': () => {
    const values = [download, upload].map(node => Number(node.value.trim()));
    const invalid = [download, upload].some(node => !node.value.trim()) ||
     values.some(v => !Number.isFinite(v) || v < 0 || v > 1000);
@@ -157,21 +157,29 @@ return baseclass.extend({
      ui.hideModal();
      if (this.hasLimit(result.policy) && !result.policy.applied)
       ui.addNotification(null, E('p', '设置已保存，当前尚未生效。'), 'warning');
+     else
+      ui.addTimeLimitedNotification(null, E('p', '客户端限速已更新。'), 2500, 'notice');
     }).catch(err => {
      error.textContent = err.message || String(err);
      error.style.display = 'block';
     }).finally(() => { save.disabled = false; });
   } }, '保存');
   ui.showModal('客户端限速', [
+   error,
    E('p', {}, [document.createTextNode((client.hostname || mac) + ' · ' + mac)]),
    E('p', { 'class': 'cbi-section-descr' }, '0 表示不限，速度单位 MiB/s（按以太网二层线速计费）。共用同一转发 MAC 的下级设备共享该限速额度。'),
    mac != identity ? E('p', { 'class': 'cbi-section-descr' }, '实际限速 MAC：' + mac + '（同一转发 MAC 下的设备共同受限）') : E([]),
-   row('下载速度（MiB/s）', download), row('上传速度（MiB/s）', upload),
-   error,
-   E('div', { 'class': 'right' }, [
-    E('button', { 'class': 'cbi-button cbi-button-neutral', 'click': () => ui.hideModal() }, '取消'), ' ', save
+   E('div', { 'class': 'cbi-map' }, [
+    E('div', { 'class': 'cbi-section' }, [
+     row('下载速度（MiB/s）', download),
+     row('上传速度（MiB/s）', upload)
+    ])
+   ]),
+   E('div', { 'class': 'button-row' }, [
+    E('button', { 'type': 'button', 'class': 'btn cbi-button cbi-button-neutral', 'click': () => ui.hideModal() }, '取消'),
+    save
    ])
-  ]);
+  ], 'cbi-modal');
  },
 
 	normalizeRateAddress(ip) {

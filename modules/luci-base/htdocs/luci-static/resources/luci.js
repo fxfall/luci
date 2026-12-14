@@ -1375,12 +1375,15 @@
 			if (!this.elem(node))
 				return null;
 
-			if (Array.isArray(children)) {
-				for (let i = 0; i < children.length; i++)
-					if (this.elem(children[i]))
-						node.appendChild(children[i]);
-					else if (children !== null && children !== undefined)
-						node.appendChild(document.createTextNode(`${children[i]}`));
+			if (Array.isArray(children) ||
+			    (typeof NodeList !== 'undefined' && children instanceof NodeList) ||
+			    (typeof HTMLCollection !== 'undefined' && children instanceof HTMLCollection)) {
+				const list = Array.isArray(children) ? children : Array.from(children);
+				for (let i = 0; i < list.length; i++)
+					if (this.elem(list[i]))
+						node.appendChild(list[i]);
+					else if (list[i] !== null && list[i] !== undefined)
+						node.appendChild(document.createTextNode(`${list[i]}`));
 
 				return node.lastChild;
 			}
