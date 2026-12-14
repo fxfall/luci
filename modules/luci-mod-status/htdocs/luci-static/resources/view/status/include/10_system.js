@@ -100,7 +100,7 @@ return baseclass.extend({
 			_('Hostname'),         boardinfo.hostname,
 			_('Model'),            boardinfo.model + cpubench.cpubench,
 			_('Architecture'),     cpuinfo.cpuinfo || boardinfo.system,
-			_('Target Platform'),  (L.isObject(boardinfo.release) ? boardinfo.release.target : ''),
+			_('Target Platform'),  cpuinfo.target || (L.isObject(boardinfo.release) ? boardinfo.release.target : ''),
 			_('Firmware Version'), [firmware, luciversion.branch].filter(Boolean).join(' / '),
 			_('Kernel Version'),   boardinfo.kernel,
 			_('Local Time'),       datestr,

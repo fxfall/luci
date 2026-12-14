@@ -92,14 +92,16 @@ function zx_cpu_info() {
   const part=match(text,/CPU part[ \t]*:[ \t]*([^\n]+)/);
   let cores=0;for(let line in split(text,'\n')) if(match(line,/^processor[ \t]*:/))cores++;
   const label=(part && trim(part[1])=='0xd03' ? 'ARMv'+trim(arch?.[1] || '8')+' Cortex-A53' : uname().machine);
-  zx_cpu_static=(zx_is_279132 ? 'ZX279132 ('+label+')' : label)+' x '+cores;
+  zx_cpu_static=label+' x '+cores;
  }
  let details=[];
  const freq=trim(readfile('/sys/devices/system/cpu/cpufreq/policy0/cpuinfo_cur_freq') || '');
  const temp=trim(readfile('/sys/class/thermal/thermal_zone0/temp') || '');
  if(match(freq,/^[0-9]+$/))push(details,sprintf('%.0fMHz',+freq/1000));
  if(match(temp,/^-?[0-9]+$/))push(details,sprintf('%.1f°C',+temp/1000));
- return {cpuinfo:zx_cpu_static+(length(details)?' ('+join(', ',details)+')':'')};
+ const res={cpuinfo:zx_cpu_static+(length(details)?' ('+join(', ',details)+')':'')};
+ if(zx_is_279132)res.target='zte/zx279132';
+ return res;
 }
 
 const methods = {
