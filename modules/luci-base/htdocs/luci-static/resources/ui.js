@@ -386,6 +386,7 @@ const UITextfield = UIElement.extend(/** @lends LuCI.ui.Textfield.prototype */ {
 			frameEl.appendChild(E('div', { 'class': 'control-group' }, [
 				inputEl,
 				E('button', {
+					'type': 'button',
 					'class': 'cbi-button cbi-button-neutral',
 					'title': _('Reveal/hide password'),
 					'aria-label': _('Reveal/hide password'),
@@ -3157,6 +3158,7 @@ const UIFileUpload = UIElement.extend(/** @lends LuCI.ui.FileUpload.prototype */
 			else
 				label = [ this.options.directory_select ? _('Select directory…') : _('Select file…') ];
 			let btnOpenFileBrowser = E('button', {
+				'type': 'button',
 				'class': 'btn open-file-browser',
 				'click': UI.prototype.createHandlerFn(this, 'handleFileBrowser'),
 				'disabled': this.options.disabled ? '' : null
@@ -3285,8 +3287,14 @@ const UIFileUpload = UIElement.extend(/** @lends LuCI.ui.FileUpload.prototype */
 			'class': 'btn cbi-button cbi-button-positive',
 			'click': UI.prototype.createHandlerFn(this, async () => {
 				const directoryName = input.value.trim();
-				if (!directoryName || directoryName.indexOf('/') !== -1) {
+				if (!directoryName) {
 					errEl.textContent = _('Directory name cannot be empty.');
+					errEl.style.display = '';
+					input.focus();
+					return;
+				}
+				if (directoryName.indexOf('/') !== -1 || directoryName === '.' || directoryName === '..') {
+					errEl.textContent = _('Directory name must not contain slashes or relative path segments.');
 					errEl.style.display = '';
 					input.focus();
 					return;
@@ -3439,6 +3447,7 @@ const UIFileUpload = UIElement.extend(/** @lends LuCI.ui.FileUpload.prototype */
 					}
 				}),
 				E('button', {
+					'type': 'button',
 					'class': 'btn',
 					'click': function(ev) {
 						ev.preventDefault();
@@ -3447,6 +3456,7 @@ const UIFileUpload = UIElement.extend(/** @lends LuCI.ui.FileUpload.prototype */
 				}, [ _('Browse…') ]),
 				E('div', {}, E('input', { 'type': 'text', 'placeholder': _('Filename') })),
 				E('button', {
+					'type': 'button',
 					'class': 'btn cbi-button-save',
 					'click': UI.prototype.createHandlerFn(this, 'handleUpload', path, list),
 					'disabled': true
@@ -3502,19 +3512,23 @@ const UIFileUpload = UIElement.extend(/** @lends LuCI.ui.FileUpload.prototype */
 				]),
 				E('div', [
 					(this.options.directory_select && list[i].type === 'directory') ? E('button', {
+						'type': 'button',
 						'class': 'btn cbi-button',
 						'click': UI.prototype.createHandlerFn(this, 'handleSelect',
 							entrypath, list[i].type === 'directory' ? list[i] : null)
 					}, [ _('Select') ]) : '',
 					selected ? E('button', {
+						'type': 'button',
 						'class': 'btn',
 						'click': UI.prototype.createHandlerFn(this, 'handleReset')
 					}, [ _('Deselect') ]) : '',
 					this.options.enable_download && list[i].type == 'file' ? E('button', {
+						'type': 'button',
 						'class': 'btn',
 						'click': UI.prototype.createHandlerFn(this, 'handleDownload', entrypath, list[i])
 					}, [ _('Download') ]) : '',
 					this.options.enable_remove ? E('button', {
+						'type': 'button',
 						'class': 'btn cbi-button-negative',
 						'click': UI.prototype.createHandlerFn(this, 'handleDelete', entrypath, list[i])
 					}, [ _('Delete') ]) : ''
@@ -4263,7 +4277,18 @@ const UI = baseclass.extend(/** @lends LuCI.ui.prototype */ {
 	 */
 	cancelModal(ev) {
 		if (ev.key == 'Escape') {
-			const btn = modalDiv.querySelector('.right > button, .right > .btn, .button-row > button, .button-row > .btn');
+			const dlg = modalDiv.firstElementChild || modalDiv;
+			let btn = dlg.querySelector(':scope > .button-row > button:not([disabled]), :scope > .button-row > .btn:not([disabled]), :scope > .right > button:not([disabled]), :scope > .right > .btn:not([disabled]), :scope > .cbi-section > .button-row > button:not([disabled]), :scope > .cbi-section > .button-row > .btn:not([disabled])');
+
+			if (!btn) {
+				const candidates = dlg.querySelectorAll('.button-row > button:not([disabled]), .button-row > .btn:not([disabled]), .right > button:not([disabled]), .right > .btn:not([disabled])');
+				for (let i = 0; i < candidates.length; i++) {
+					if (!dom.parent(candidates[i], '.cbi-filebrowser')) {
+						btn = candidates[i];
+						break;
+					}
+				}
+			}
 
 			if (btn)
 				btn.click();
@@ -4924,6 +4949,7 @@ const UI = baseclass.extend(/** @lends LuCI.ui.prototype */ {
 							}
 						}),
 						E('button', {
+							'type': 'button',
 							'class': 'btn cbi-button',
 							'click': function(ev) {
 								ev.target.previousElementSibling.click();
@@ -4932,6 +4958,7 @@ const UI = baseclass.extend(/** @lends LuCI.ui.prototype */ {
 					]),
 					E('div', { 'class': 'right', 'style': 'flex:1' }, [
 						E('button', {
+							'type': 'button',
 							'class': 'btn',
 							'click': function() {
 								UI.prototype.hideModal();
@@ -4940,6 +4967,7 @@ const UI = baseclass.extend(/** @lends LuCI.ui.prototype */ {
 						}, [ _('Cancel') ]),
 						' ',
 						E('button', {
+							'type': 'button',
 							'class': 'btn cbi-button-action important',
 							'disabled': true,
 							'click': function(ev) {
@@ -4950,7 +4978,7 @@ const UI = baseclass.extend(/** @lends LuCI.ui.prototype */ {
 
 								const progress = E('div', { 'class': 'cbi-progressbar', 'title': '0%' }, E('div', { 'style': 'width:0' }));
 
-								UI.prototype.showModal(_('Uploading file…'), [ progress ]);
+								UI.prototype.showModal(_('Uploading file…'), [ progress ], 'cbi-modal');
 
 								const data = new FormData();
 
@@ -4992,7 +5020,7 @@ const UI = baseclass.extend(/** @lends LuCI.ui.prototype */ {
 						}, [ _('Upload') ])
 					])
 				])
-			]);
+			], 'cbi-modal');
 		});
 	},
 
@@ -5174,6 +5202,7 @@ const UI = baseclass.extend(/** @lends LuCI.ui.prototype */ {
 				E('br'), list,
 				E('div', { 'class': 'button-row' }, [
 					E('button', {
+						'type': 'button',
 						'class': 'btn cbi-button',
 						'click': UI.prototype.hideModal
 					}, [ _('Close') ]), ' ',
@@ -5188,6 +5217,7 @@ const UI = baseclass.extend(/** @lends LuCI.ui.prototype */ {
 						click: L.bind((ev, mode) => { this.apply(mode == '0') }, this)
 					}).render(), ' ',
 					E('button', {
+						'type': 'button',
 						'class': 'btn cbi-button cbi-button-reset',
 						'click': L.bind(this.revert, this)
 					}, [ _('Revert') ])])])
@@ -5300,14 +5330,17 @@ const UI = baseclass.extend(/** @lends LuCI.ui.prototype */ {
 							E('p', _('The device could not be reached within %d seconds after applying the pending changes, which caused the configuration to be rolled back for safety reasons. If you believe that the configuration changes are correct nonetheless, perform an unchecked configuration apply. Alternatively, you can dismiss this warning and edit changes before attempting to apply again, or revert all pending changes to keep the currently working configuration state.').format(L.env.apply_rollback)),
 							E('div', { 'class': 'button-row' }, [
 								E('button', {
+									'type': 'button',
 									'class': 'btn',
 									'click': L.bind(UI.prototype.changes.displayStatus, UI.prototype.changes, false)
 								}, [ _('Dismiss') ]), ' ',
 								E('button', {
+									'type': 'button',
 									'class': 'btn cbi-button-action important',
 									'click': L.bind(UI.prototype.changes.revert, UI.prototype.changes)
 								}, [ _('Revert changes') ]), ' ',
 								E('button', {
+									'type': 'button',
 									'class': 'btn cbi-button-negative important',
 									'click': L.bind(UI.prototype.changes.apply, UI.prototype.changes, false)
 								}, [ _('Apply unchecked') ])
@@ -5441,14 +5474,17 @@ const UI = baseclass.extend(/** @lends LuCI.ui.prototype */ {
 						E('p', _('Changes have been made to the existing connection via "%h". This could inhibit access to this device. Any IP change requires <strong>connecting to the new IP</strong> within %d seconds to retain the changes.').format(affected, L.env.apply_rollback)),
 						E('div', { 'class': 'button-row' }, [
 							E('button', {
+								'type': 'button',
 								'class': 'btn cbi-button',
 								'click': rejectFn,
 							}, [ _('Cancel') ]), ' ',
 							E('button', {
+								'type': 'button',
 								'class': 'btn cbi-button-action important',
 								'click': resolveFn.bind(null, true)
 							}, [ _('Apply checked') ]), ' ',
 							E('button', {
+								'type': 'button',
 								'class': 'btn cbi-button-negative important',
 								'click': resolveFn.bind(null, false)
 							}, [ _('Apply unchecked') ])

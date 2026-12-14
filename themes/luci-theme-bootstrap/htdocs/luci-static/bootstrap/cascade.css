@@ -1425,17 +1425,20 @@ footer ul.breadcrumb {
 	width: 100%;
 }
 
-.modal > .button-row {
+.modal > .button-row,
+.modal > .cbi-section > .button-row {
 	display: flex;
 	justify-content: space-between;
 	flex-wrap: wrap;
 }
 
-.modal > .button-row > button:not(:last-of-type) {
+.modal > .button-row > button:not(:last-of-type),
+.modal > .cbi-section > .button-row > button:not(:last-of-type) {
 	margin-right: .5em;
 }
 
-.modal > .button-row > button:first-of-type {
+.modal > .button-row > button:first-of-type,
+.modal > .cbi-section > .button-row > button:first-of-type {
 	margin-right: auto;
 }
 

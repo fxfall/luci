@@ -712,7 +712,8 @@ return baseclass.extend({
   const policy = this.limitFor(mac);
   return E('div', { 'style': 'display:flex;flex-direction:column;gap:4px;align-items:center' }, [
    E('button', {
-    'class': 'cbi-button cbi-button-apply',
+    'type': 'button',
+    'class': 'btn cbi-button cbi-button-apply',
     'click': () => this.handleClientLimit(client), 'disabled': !mac || null
    }, '设置限速'),
    E('small', { 'class': 'luci-client-limit-state', 'data-mac': mac, 'style': 'color:#888' },
