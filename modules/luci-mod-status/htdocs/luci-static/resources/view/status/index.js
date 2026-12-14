@@ -33,10 +33,16 @@ return view.extend({
 		}
 	},
 
-	invokeIncludesLoad: function(includes, first_load) {
+	invokeIncludesLoad: function(includes, first_load, deferred_only) {
 		var tasks = [], has_load = false;
 
 		for (var i = 0; i < includes.length; i++) {
+			var is_deferred = !!includes[i].deferFirstLoad;
+			if (deferred_only ? !is_deferred : (first_load && is_deferred)) {
+				tasks.push(null);
+				continue;
+			}
+
 			if (includes[i].hide && !first_load) {
 				tasks.push(null);
 				continue;
@@ -57,13 +63,30 @@ return view.extend({
 		return has_load ? Promise.all(tasks) : Promise.resolve(null);
 	},
 
-	poll_status: function(includes, containers, first_load) {
-		statuscache.begin();
-		return network.flushCache(true).then(L.bind(
-			this.invokeIncludesLoad, this, includes, first_load
+	poll_status: function(includes, containers, first_load, deferred_only) {
+		if (!deferred_only)
+			statuscache.begin();
+		var prep = deferred_only ? Promise.resolve() : network.flushCache(true);
+		return prep.then(L.bind(
+			this.invokeIncludesLoad, this, includes, first_load, deferred_only
 		)).then(function(results) {
 			for (var i = 0; i < includes.length; i++) {
 				var content = null;
+				var is_deferred = !!includes[i].deferFirstLoad;
+
+				if (deferred_only && !is_deferred)
+					continue;
+
+				if (first_load && !deferred_only && is_deferred) {
+					containers[i].parentNode.style.display = '';
+					containers[i].parentNode.classList.add('fade-in');
+					if (!includes[i].hide) {
+						dom.content(containers[i],
+							E('p', {}, E('em', { 'class': 'spinning' }, [ _('Collecting data...') ]))
+						);
+					}
+					continue;
+				}
 
 				if (includes[i].hide && !first_load)
 					continue;
@@ -150,8 +173,14 @@ return view.extend({
 			containers.push(container);
 		}
 
-		return this.poll_status(includes, containers, true).then(L.bind(function() {
-			return poll.add(L.bind(this.poll_status, this, includes, containers))
+		var hasDeferred = includes.some(function(inc) { return !!inc.deferFirstLoad; });
+		return this.poll_status(includes, containers, true, false).then(L.bind(function() {
+			if (hasDeferred) {
+				Promise.resolve().then(L.bind(function() {
+					return this.poll_status(includes, containers, true, true);
+				}, this)).catch(function() {});
+			}
+			return poll.add(L.bind(this.poll_status, this, includes, containers, false, false));
 		}, this)).then(function() {
 			return rv;
 		});

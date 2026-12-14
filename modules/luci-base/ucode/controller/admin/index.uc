@@ -1,7 +1,9 @@
 // Copyright 2022 Jo-Philipp Wich <jo@mein.io>
 // Licensed to the public under the Apache License 2.0.
 
+import { glob, stat } from 'fs';
 import { load_catalog, change_catalog, get_translations } from 'luci.core';
+import { revision as luciversion } from 'luci.version';
 
 const ubus_types = [
 	null,
@@ -122,17 +124,52 @@ return {
 	},
 
 	action_translations: function(reqlang) {
+		const lang = (reqlang != null && reqlang != '') ? reqlang : dispatcher.lang;
+		let cat_count = 0, cat_mtime = 0, cat_size = 0;
+
+		if (lang && match(lang, /^[A-Za-z0-9_-]+$/)) {
+			for (let p in (glob(`/usr/lib/lua/luci/i18n/*.${lang}.lmo`) || [])) {
+				const st = stat(p);
+				if (st) {
+					cat_count++;
+					cat_size += st.size;
+					if (st.mtime > cat_mtime)
+						cat_mtime = st.mtime;
+				}
+			}
+		}
+
+		const etag = sprintf('"%s-%s-%d-%d-%d"', luciversion || '0', lang || 'en', cat_count, cat_size, cat_mtime);
+		const qs = http.getenv('QUERY_STRING') || '';
+		const cache_ctrl = (index(qs, 'v=') >= 0) ? 'public, max-age=86400' : 'public, max-age=3600';
+		const inm = http.getenv('HTTP_IF_NONE_MATCH') || http.getenv('headers')?.['if-none-match'];
+
+		http.header('ETag', etag);
+		http.header('Cache-Control', cache_ctrl);
+
+		if (inm == etag) {
+			http.status(304, 'Not Modified');
+			http.write_headers();
+			return;
+		}
+
 		if (reqlang != null && reqlang != dispatcher.lang) {
 			load_catalog(reqlang, '/usr/lib/lua/luci/i18n');
 			change_catalog(reqlang);
 		}
 
 		http.prepare_content('application/javascript; charset=UTF-8');
-		http.write('window.TR={');
 
-		get_translations((key, val) => http.write(sprintf('"%08x":%J,', key, val)));
-
-		http.write('};');
+		let chunk = [ 'window.TR={' ];
+		get_translations((key, val) => {
+			push(chunk, sprintf('"%08x":%J,', key, val));
+			if (length(chunk) >= 256) {
+				http.write(join('', chunk));
+				chunk = [];
+			}
+		});
+		push(chunk, '};');
+		http.write(join('', chunk));
 	},
 
 	action_logout: function() {

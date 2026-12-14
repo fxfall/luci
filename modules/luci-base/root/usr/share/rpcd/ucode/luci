@@ -3,7 +3,7 @@
 
 'use strict';
 
-import { stdin, access, dirname, basename, open, popen, glob, lsdir, readfile, readlink, realpath, error } from 'fs';
+import { stdin, access, dirname, basename, open, popen, glob, lsdir, readfile, readlink, realpath, stat, error } from 'fs';
 import { cursor } from 'uci';
 
 import { init_list, init_index, init_enabled, init_action, conntrack_list, process_list } from 'luci.sys';
@@ -13,6 +13,40 @@ import { connect } from 'ubus';
 
 import timezones from 'luci.zoneinfo';
 
+
+let _features_cache_key = null;
+let _features_static_cache = null;
+
+function features_cache_key() {
+	let parts = [];
+	for (let p in [ '/lib/apk/db/installed', '/usr/lib/opkg/status', '/usr/sbin/hostapd', '/usr/sbin/wpa_supplicant' ]) {
+		const st = stat(p);
+		push(parts, st ? `${st.mtime}:${st.size}` : '-');
+	}
+	return join('|', parts);
+}
+
+function read_cpu_stat() {
+	const fd = open('/proc/stat', 'r');
+	if (!fd)
+		return null;
+	const line = fd.read('line');
+	fd.close();
+	if (!line)
+		return null;
+	const parts = split(trim(line), /[ \t]+/);
+	if (parts[0] != 'cpu' || length(parts) < 8)
+		return null;
+	const user = +parts[1], nice = +parts[2], sys = +parts[3], idle = +parts[4],
+	      iowait = +parts[5], irq = +parts[6], softirq = +parts[7], steal = +(parts[8] || 0);
+	return {
+		idle: idle + iowait,
+		total: user + nice + sys + idle + iowait + irq + softirq + steal
+	};
+}
+
+let _cpu_stat_prev = read_cpu_stat();
+let _cpu_usage_last = null;
 
 function shellquote(s) {
 	return `'${replace(s, "'", "'\\''")}'`;
@@ -48,14 +82,17 @@ function callPackageVersionCheck(pkg) {
 
 // Cache CPU identity only; CPU usage retains the original top/awk query.
 let zx_cpu_static = null;
-const zx_cpu_board = index(readfile('/proc/device-tree/compatible') || '', 'zte,zx279133') >= 0;
+const zx_dt_compat = readfile('/proc/device-tree/compatible') || '';
+const zx_is_279132 = index(zx_dt_compat, 'zte,zx279132') >= 0;
+const zx_cpu_board = zx_is_279132 || index(zx_dt_compat, 'zte,zx279133') >= 0;
 function zx_cpu_info() {
  if (!zx_cpu_static) {
   const text=readfile('/proc/cpuinfo') || '';
   const arch=match(text,/CPU architecture[ \t]*:[ \t]*([^\n]+)/);
   const part=match(text,/CPU part[ \t]*:[ \t]*([^\n]+)/);
   let cores=0;for(let line in split(text,'\n')) if(match(line,/^processor[ \t]*:/))cores++;
-  zx_cpu_static=(part && trim(part[1])=='0xd03' ? 'ARMv'+trim(arch?.[1] || '8')+' Cortex-A53' : uname().machine)+' x '+cores;
+  const label=(part && trim(part[1])=='0xd03' ? 'ARMv'+trim(arch?.[1] || '8')+' Cortex-A53' : uname().machine);
+  zx_cpu_static=(zx_is_279132 ? 'ZX279132 ('+label+')' : label)+' x '+cores;
  }
  let details=[];
  const freq=trim(readfile('/sys/devices/system/cpu/cpufreq/policy0/cpuinfo_cur_freq') || '');
@@ -267,6 +304,14 @@ const methods = {
 				mptcp:      access('/proc/sys/net/mptcp/enabled'),
 			};
 
+			const cache_key = features_cache_key();
+			if (_features_static_cache && _features_cache_key == cache_key) {
+				for (let k, v in _features_static_cache)
+					result[k] = v;
+				return result;
+			}
+
+			let static_feats = {};
 			const wifi_features = [ 
 				'11ac',
 				'11ax',
@@ -284,17 +329,17 @@ const methods = {
 			];
 
 			if (access('/usr/sbin/hostapd')) {
-				result.hostapd = { cli: access('/usr/sbin/hostapd_cli') == true };
+				static_feats.hostapd = { cli: access('/usr/sbin/hostapd_cli') == true };
 
 				for (let feature in wifi_features)
-					result.hostapd[feature] = system(`/usr/sbin/hostapd -v${feature} >/dev/null 2>/dev/null`) == 0;
+					static_feats.hostapd[feature] = system(`/usr/sbin/hostapd -v${feature} >/dev/null 2>/dev/null`) == 0;
 			}
 
 			if (access('/usr/sbin/wpa_supplicant')) {
-				result.wpasupplicant = { cli: access('/usr/sbin/wpa_cli') == true };
+				static_feats.wpasupplicant = { cli: access('/usr/sbin/wpa_cli') == true };
 
 				for (let feature in wifi_features)
-					result.wpasupplicant[feature] = system(`/usr/sbin/wpa_supplicant -v${feature} >/dev/null 2>/dev/null`) == 0;
+					static_feats.wpasupplicant[feature] = system(`/usr/sbin/wpa_supplicant -v${feature} >/dev/null 2>/dev/null`) == 0;
 			}
 
 			let fd = popen('dnsmasq --version 2>/dev/null');
@@ -306,8 +351,8 @@ const methods = {
 					for (let opt in split(m?.[1], ' ')) {
 						let f = replace(opt, 'no-', '', 1);
 
-						result.dnsmasq ??= {};
-						result.dnsmasq[lc(f)] = (f == opt);
+						static_feats.dnsmasq ??= {};
+						static_feats.dnsmasq[lc(f)] = (f == opt);
 					}
 				}
 
@@ -318,13 +363,13 @@ const methods = {
 
 			if (fd) {
 				for (let line = fd.read('line'); length(line); line = fd.read('line')) {
-					result.odhcpd ??= {};
+					static_feats.odhcpd ??= {};
 
 					const m = match(line, /^Features: (.+)\n$/);
 
 					for (let opt in split(m?.[1], ' ')) {
 						let f = replace(opt, 'no-', '', 1);
-						result.odhcpd[lc(f)] = (f == opt);
+						static_feats.odhcpd[lc(f)] = (f == opt);
 					}
 				}
 
@@ -332,7 +377,7 @@ const methods = {
 			}
 
 			// This check can be removed after v25 release
-			result.netifd_vrf = match(callPackageVersionCheck('netifd'), /^20[0-9][0-9]/s)?.[0] >= 2025;
+			static_feats.netifd_vrf = match(callPackageVersionCheck('netifd'), /^20[0-9][0-9]/s)?.[0] >= 2025;
 
 			fd = popen('ipset --help 2>/dev/null');
 
@@ -345,14 +390,19 @@ const methods = {
 						const m = match(line, /^ +([\w:,]+)\t+([0-9]+)\t/);
 
 						if (m) {
-							result.ipset ??= {};
-							result.ipset[m[1]] ??= +m[2];
+							static_feats.ipset ??= {};
+							static_feats.ipset[m[1]] ??= +m[2];
 						}
 					}
 				}
 
 				fd.close();
 			}
+
+			_features_cache_key = cache_key;
+			_features_static_cache = static_feats;
+			for (let k, v in static_feats)
+				result[k] = v;
 
 			return result;
 		}
@@ -727,17 +777,32 @@ const methods = {
 
 	getCPUUsage: {
 		call: function() {
-			const fd = popen('top -n1 | awk \'/^CPU/ {printf("%d%", 100 - $8)}\'');
-			if (fd) {
-				let cpuusage = fd.read('all');
-				if (!cpuusage)
-					cpuusage = '?';
-				fd.close();
-
-				return { cpuusage: cpuusage };
-			} else {
-				return { cpuusage: error() };
+			const cur = read_cpu_stat();
+			if (cur) {
+				if (_cpu_stat_prev) {
+					const dt = cur.total - _cpu_stat_prev.total;
+					const di = cur.idle - _cpu_stat_prev.idle;
+					if (dt > 0) {
+						let pct = int(((dt - di) * 100 + int(dt / 2)) / dt);
+						if (pct < 0) pct = 0;
+						if (pct > 100) pct = 100;
+						_cpu_stat_prev = cur;
+						_cpu_usage_last = `${pct}%`;
+						return { cpuusage: _cpu_usage_last };
+					}
+					if (_cpu_usage_last != null)
+						return { cpuusage: _cpu_usage_last };
+				}
+				_cpu_stat_prev = cur;
+				if (cur.total > 0) {
+					let pct = int(((cur.total - cur.idle) * 100) / cur.total);
+					if (pct < 0) pct = 0;
+					if (pct > 100) pct = 100;
+					_cpu_usage_last = `${pct}%`;
+					return { cpuusage: _cpu_usage_last };
+				}
 			}
+			return { cpuusage: '?' };
 		}
 	},
 
