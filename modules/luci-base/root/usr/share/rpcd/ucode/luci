@@ -85,6 +85,32 @@ let zx_cpu_static = null;
 const zx_dt_compat = readfile('/proc/device-tree/compatible') || '';
 const zx_is_279132 = index(zx_dt_compat, 'zte,zx279132') >= 0;
 const zx_cpu_board = zx_is_279132 || index(zx_dt_compat, 'zte,zx279133') >= 0;
+let zx_temp_path = null;
+function zx_read_soc_temp() {
+ if (zx_temp_path) {
+  const cached = trim(readfile(zx_temp_path) || '');
+  if (match(cached, /^-?[0-9]+$/)) return cached;
+  zx_temp_path = null;
+ }
+ for (let path in (glob('/sys/class/hwmon/hwmon*/name') || [])) {
+  const name = trim(readfile(path) || '');
+  if (name == 'zx279132_pvt' || name == 'zx279133_pvt') {
+   const inp = dirname(path) + '/temp1_input';
+   const val = trim(readfile(inp) || '');
+   if (match(val, /^-?[0-9]+$/)) {
+    zx_temp_path = inp;
+    return val;
+   }
+  }
+ }
+ const tz = '/sys/class/thermal/thermal_zone0/temp';
+ const fallback = trim(readfile(tz) || '');
+ if (match(fallback, /^-?[0-9]+$/)) {
+  zx_temp_path = tz;
+  return fallback;
+ }
+ return '';
+}
 function zx_cpu_info() {
  if (!zx_cpu_static) {
   const text=readfile('/proc/cpuinfo') || '';
@@ -96,7 +122,7 @@ function zx_cpu_info() {
  }
  let details=[];
  const freq=trim(readfile('/sys/devices/system/cpu/cpufreq/policy0/cpuinfo_cur_freq') || '');
- const temp=trim(readfile('/sys/class/thermal/thermal_zone0/temp') || '');
+ const temp=zx_read_soc_temp();
  if(match(freq,/^[0-9]+$/))push(details,sprintf('%.0fMHz',+freq/1000));
  if(match(temp,/^-?[0-9]+$/))push(details,sprintf('%.1f°C',+temp/1000));
  const res={cpuinfo:zx_cpu_static+(length(details)?' ('+join(', ',details)+')':'')};
@@ -811,7 +837,7 @@ const methods = {
 	getTempInfo: {
 		call: function() {
 			if (zx_cpu_board) {
-				const t=trim(readfile('/sys/class/thermal/thermal_zone0/temp') || '');
+				const t=zx_read_soc_temp();
 				return {tempinfo:match(t,/^-?[0-9]+$/)?sprintf('CPU: %.1f°C',+t/1000):'?'};
 			}
 			if (!access('/sbin/tempinfo'))
