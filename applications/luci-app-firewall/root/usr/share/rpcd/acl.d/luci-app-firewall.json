@@ -3,7 +3,8 @@
 		"description": "Grant access to firewall configuration",
 		"read": {
 			"file": {
-				"/etc/firewall.user": [ "read" ]
+				"/etc/firewall.user": [ "read" ],
+				"/proc/sys/net/ipv4/tcp_available_congestion_control": [ "read" ]
 			},
 			"ubus": {
 				"file": [ "read" ],

@@ -1,5 +1,6 @@
 'use strict';
 'require view';
+'require fs';
 'require rpc';
 'require uci';
 'require form';
@@ -18,7 +19,8 @@ return view.extend({
 	load() {
 		return Promise.all([
 			this.callConntrackHelpers(),
-			firewall.getDefaults()
+			firewall.getDefaults(),
+			fs.trimmed('/proc/sys/net/ipv4/tcp_available_congestion_control')
 		]);
 	},
 
@@ -29,7 +31,7 @@ return view.extend({
 			return this.renderZones(data);
 	},
 
-	renderZones([ctHelpers, fwDefaults]) {
+	renderZones([ctHelpers, fwDefaults, tcpAvail]) {
 		let m, s, o, out;
 		const fw4 = L.hasSystemFeature('firewall4');
 
@@ -71,6 +73,22 @@ return view.extend({
 			popt.value('REJECT', _('reject'));
 			popt.value('DROP', _('drop'));
 			popt.value('ACCEPT', _('accept'));
+		}
+
+		const tcpAlgs = (tcpAvail || '').split(/\s+/).filter(Boolean);
+		if (fw4 && tcpAlgs.length) {
+			o = s.option(form.ListValue, 'tcpcca', _('TCP Congestion Control Algorithm'),
+				_('Applies to TCP connections initiated by the router (such as local proxy clients or NAS).'));
+			o.default = 'cubic';
+			o.rmempty = false;
+			if (tcpAlgs.indexOf('cubic') !== -1)
+				o.value('cubic', _('CUBIC (Default)'));
+			if (tcpAlgs.indexOf('bbr') !== -1)
+				o.value('bbr', _('BBR'));
+			for (let alg of tcpAlgs) {
+				if (alg !== 'cubic' && alg !== 'bbr' && alg !== 'reno')
+					o.value(alg, alg.toUpperCase());
+			}
 		}
 
 		/* Netfilter flow offload support */

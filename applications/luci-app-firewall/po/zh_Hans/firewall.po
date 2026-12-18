@@ -1556,3 +1556,19 @@ msgstr "最多 65536 个条目。"
 #: applications/luci-app-firewall/htdocs/luci-static/resources/tools/firewall.js:338
 msgid "valid firewall mark"
 msgstr "有效的防火墙标记"
+
+#: applications/luci-app-firewall/htdocs/luci-static/resources/view/firewall/zones.js:79
+msgid "TCP Congestion Control Algorithm"
+msgstr "TCP 拥塞控制算法"
+
+#: applications/luci-app-firewall/htdocs/luci-static/resources/view/firewall/zones.js:80
+msgid "Applies to TCP connections initiated by the router (such as local proxy clients or NAS)."
+msgstr "仅对路由器本机发起的 TCP 连接生效（如本机代理客户端、NAS 等）。"
+
+#: applications/luci-app-firewall/htdocs/luci-static/resources/view/firewall/zones.js:84
+msgid "CUBIC (Default)"
+msgstr "CUBIC（默认）"
+
+#: applications/luci-app-firewall/htdocs/luci-static/resources/view/firewall/zones.js:86
+msgid "BBR"
+msgstr "BBR"
