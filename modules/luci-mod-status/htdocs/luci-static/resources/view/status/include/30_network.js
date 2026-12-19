@@ -3,6 +3,7 @@
 'require fs';
 'require network';
 'require rpc';
+'require uci';
 'require ui';
 
 
@@ -18,6 +19,65 @@ var callOnlineUsers = rpc.declare({
         object: 'luci',
         method: 'getOnlineUsers'
 });
+
+const callPonStatus = rpc.declare({
+	object: 'luci.zte-pon',
+	method: 'status_json',
+	expect: { '': {} }
+});
+
+const PON_MODE_SPEEDS = {
+	'0': [1250, 1250],
+	'epon': [1250, 1250],
+	'1gepon': [1250, 1250],
+	'epon-1g': [1250, 1250],
+	'1': [10000, 1000],
+	'10gepon': [10000, 1000],
+	'10gepon_asym': [10000, 1000],
+	'10gepon-asym': [10000, 1000],
+	'epon-10g': [10000, 1000],
+	'xepon': [10000, 1000],
+	'4': [10000, 10000],
+	'10gepon_sym': [10000, 10000],
+	'10gepon-sym': [10000, 10000],
+	'6': [2500, 1250],
+	'gpon': [2500, 1250],
+	'2.5g-gpon': [2500, 1250],
+	'7': [10000, 2500],
+	'xgpon': [10000, 2500],
+	'xg-pon': [10000, 2500],
+	'10gpon': [10000, 2500],
+	'8': [10000, 10000],
+	'xgspon': [10000, 10000],
+	'xgs-pon': [10000, 10000]
+};
+
+function parsePonCapacity(res, uciMode, uciDev) {
+	let mode = '', modeId = '', netdev = '';
+	if (res && res.code === 0 && typeof res.stdout === 'string') {
+		try {
+			const data = JSON.parse(res.stdout);
+			const drv = data?.driver;
+			if (drv) {
+				mode = String(drv.mode ?? '').trim().toLowerCase();
+				modeId = String(drv.mode_id ?? '').trim();
+			}
+			netdev = String(data?.netdev?.name || data?.config?.pon_dev || '').trim();
+		} catch (e) {}
+	}
+	const fallbackMode = String(uciMode ?? '').trim().toLowerCase();
+	const speeds = PON_MODE_SPEEDS[mode] || PON_MODE_SPEEDS[modeId] || PON_MODE_SPEEDS[fallbackMode];
+	if (!speeds)
+		return null;
+	return { dev: netdev || String(uciDev || '').trim() || 'pon', down: speeds[0], up: speeds[1] };
+}
+
+function isPonDeviceName(name, ponDev) {
+	if (!name)
+		return false;
+	const base = ponDev || 'pon';
+	return name === base || name.startsWith(base + '.') || /^pon\d*(\.\d+)?$/.test(name);
+}
 
 function progressbar(value, max, byte) {
 	const vn = parseInt(value) || 0;
@@ -107,13 +167,21 @@ return baseclass.extend({
 		return devices;
 	},
 
-	wanCapacity(devices) {
-		let capacity = 0;
+	wanCapacity(devices, ponCap) {
+		let down = 0, up = 0;
 		for (const dev of devices.values()) {
+			const name = dev.getName();
+			if (ponCap && isPonDeviceName(name, ponCap.dev)) {
+				down += ponCap.down;
+				up += ponCap.up;
+				continue;
+			}
 			const speed = Number(dev.getSpeed());
-			capacity += Number.isFinite(speed) && speed > 0 && speed < 0xffffffff ? speed : 1000;
+			const cap = Number.isFinite(speed) && speed > 0 && speed < 0xffffffff ? speed : 1000;
+			down += cap;
+			up += cap;
 		}
-		return capacity || 1000;
+		return [down || 1000, up || 1000];
 	},
 
 	bandwidthBar(value, capacity) {
@@ -157,20 +225,23 @@ return baseclass.extend({
 			network.getWANNetworks(),
 			network.getWAN6Networks(),
 			callOdhcp6cStats(),
-			L.resolveDefault(callOnlineUsers(), {})
+			L.resolveDefault(callOnlineUsers(), {}),
+			L.resolveDefault(callPonStatus(), null),
+			L.resolveDefault(uci.load('pon'), null)
 		]);
 	},
 
-	render([ct_count, ct_max, wan_nets, wan6_nets, dhcpv6_stats, onlineusers]) {
+	render([ct_count, ct_max, wan_nets, wan6_nets, dhcpv6_stats, onlineusers, pon_status]) {
 
 		const devices = this.wanDevices([...wan_nets, ...wan6_nets]);
 		const [download, upload] = this.wanRates(devices, performance.now());
-		const capacity = this.wanCapacity(devices);
+		const ponCap = parsePonCapacity(pon_status, uci.get('pon', 'main', 'mode'), uci.get('pon', 'main', 'pon_dev'));
+		const [downCapacity, upCapacity] = this.wanCapacity(devices, ponCap);
 		const fields = [
 			[_('Active Connections'), ct_max ? progressbar(ct_count, ct_max) : null],
 			[_('Online Users'), onlineusers?.onlineusers],
-			[_('Total upload bandwidth'), this.bandwidthBar(upload, capacity)],
-			[_('Total download bandwidth'), this.bandwidthBar(download, capacity)]
+			[_('Total upload bandwidth'), this.bandwidthBar(upload, upCapacity)],
+			[_('Total download bandwidth'), this.bandwidthBar(download, downCapacity)]
 		];
 		const ctstatus = E('table', { 'class': 'table' }, fields.map(([label, value]) =>
 			E('tr', { 'class': 'tr' }, [

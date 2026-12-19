@@ -46,10 +46,14 @@
 					"list",
 					"counts",
 					"arp"
+				],
+				"luci.zte-pon": [
+					"status_json"
 				]
 			},
 			"uci": [
-				"dhcp"
+				"dhcp",
+				"pon"
 			]
 		},
 		"write": {
