@@ -45,8 +45,15 @@ var readZXFlows = rpc.declare({
 	object: 'luci.client-traffic', method: 'summary', expect: { '': {} }
 });
 
+var readFlowSummary = rpc.declare({
+	object: 'luci', method: 'getFlowOffloadSummary', expect: { '': {} }
+});
+
 function zxFlowSummary(counts) {
-	return ', NPU: ' + (counts?.hw || 0) + ', Flow: ' + (counts?.sw || 0);
+	if (!counts || (counts.hw == null && counts.sw == null))
+		return '';
+	var label = counts.label || 'NPU';
+	return ', ' + label + ': ' + (counts.hw || 0) + ', Flow: ' + (counts.sw || 0);
 }
 
 return baseclass.extend({
@@ -62,7 +69,11 @@ return baseclass.extend({
 			L.resolveDefault(statuscache.get('luci.version', callLuciVersion, 30000), { revision: _('unknown version'), branch: 'LuCI' }),
 			L.resolveDefault(callGetUnixtime(), 0),
 			uci.load('system'),
-			L.resolveDefault(readZXFlows(), {})
+			L.resolveDefault(readZXFlows(), {}).then(function(res) {
+				if (res && (res.hw != null || res.sw != null))
+					return res;
+				return L.resolveDefault(readFlowSummary(), {});
+			})
 		]);
 	},
 

@@ -83,8 +83,12 @@ function callPackageVersionCheck(pkg) {
 // Cache CPU identity only; CPU usage retains the original top/awk query.
 let zx_cpu_static = null;
 const zx_dt_compat = readfile('/proc/device-tree/compatible') || '';
+const zx_is_279133 = index(zx_dt_compat, 'zte,zx279133') >= 0;
 const zx_is_279132 = index(zx_dt_compat, 'zte,zx279132') >= 0;
-const zx_cpu_board = zx_is_279132 || index(zx_dt_compat, 'zte,zx279133') >= 0;
+const zx_is_279131 = index(zx_dt_compat, 'zte,zx279131') >= 0;
+const zx_is_279128 = index(zx_dt_compat, 'zte,zx279128') >= 0;
+const zx_cpu_board = zx_is_279133 || zx_is_279132 || zx_is_279131 || zx_is_279128;
+const zx_flow_label = zx_is_279128 ? 'PPE' : (zx_is_279131 ? 'PP' : ((zx_is_279133 || zx_is_279132) ? 'NPU' : 'HW'));
 let zx_temp_path = null;
 function zx_read_soc_temp() {
  if (zx_temp_path) {
@@ -94,7 +98,7 @@ function zx_read_soc_temp() {
  }
  for (let path in (glob('/sys/class/hwmon/hwmon*/name') || [])) {
   const name = trim(readfile(path) || '');
-  if (name == 'zx279132_pvt' || name == 'zx279133_pvt') {
+  if (name == 'zx279132_pvt' || name == 'zx279133_pvt' || name == 'zx279128s_thermal' || name == 'zx279128s-thermal') {
    const inp = dirname(path) + '/temp1_input';
    const val = trim(readfile(inp) || '');
    if (match(val, /^-?[0-9]+$/)) {
@@ -117,11 +121,17 @@ function zx_cpu_info() {
   const arch=match(text,/CPU architecture[ \t]*:[ \t]*([^\n]+)/);
   const part=match(text,/CPU part[ \t]*:[ \t]*([^\n]+)/);
   let cores=0;for(let line in split(text,'\n')) if(match(line,/^processor[ \t]*:/))cores++;
-  const label=(part && trim(part[1])=='0xd03' ? 'ARMv'+trim(arch?.[1] || '8')+' Cortex-A53' : uname().machine);
+  const part_id = part ? trim(part[1]) : '';
+  const label = (part_id == '0xd03' ? 'ARMv'+trim(arch?.[1] || '8')+' Cortex-A53' :
+                 (part_id == '0xc09' ? 'ARMv'+trim(arch?.[1] || '7')+' Cortex-A9' : uname().machine));
   zx_cpu_static=label+' x '+cores;
  }
  let details=[];
- const freq=trim(readfile('/sys/devices/system/cpu/cpufreq/policy0/cpuinfo_cur_freq') || '');
+ let freq=trim(readfile('/sys/devices/system/cpu/cpufreq/policy0/cpuinfo_cur_freq') || '');
+ if (!match(freq,/^[0-9]+$/)) {
+  const hz=trim(readfile('/sys/kernel/debug/clk/cpu/clk_rate') || '');
+  if (match(hz,/^[0-9]+$/)) freq=sprintf('%.0f',+hz/1000);
+ }
  const temp=zx_read_soc_temp();
  if(match(freq,/^[0-9]+$/))push(details,sprintf('%.0fMHz',+freq/1000));
  if(match(temp,/^-?[0-9]+$/))push(details,sprintf('%.1f°C',+temp/1000));
@@ -313,7 +323,7 @@ const methods = {
 				opkg:       access('/bin/opkg') == true,
 				bonding:    access('/sys/module/bonding'),
 				mii_tool:   access('/usr/sbin/mii-tool'),
-				offloading: access('/sys/module/xt_FLOWOFFLOAD/refcnt') == true || access('/sys/module/nft_flow_offload/refcnt') == true,
+				offloading: access('/sys/module/xt_FLOWOFFLOAD') == true || access('/sys/module/nft_flow_offload') == true,
 				fullcone:   access('/sys/module/xt_FULLCONENAT/refcnt') == true || access('/sys/module/nft_fullcone/refcnt') == true,
 				br2684ctl:  access('/usr/sbin/br2684ctl') == true,
 				swconfig:   access('/sbin/swconfig') == true,
@@ -873,6 +883,25 @@ const methods = {
 			} else {
 				return { onlineusers: error() };
 			}
+		}
+	},
+
+	getFlowOffloadSummary: {
+		call: function() {
+			const fd = open('/proc/net/nf_conntrack', 'r');
+			if (!fd)
+				return {};
+
+			let hw = 0, sw = 0;
+			for (let line = fd.read('line'); length(line); line = fd.read('line')) {
+				if (index(line, '[HW_OFFLOAD]') >= 0)
+					hw++;
+				else if (index(line, '[OFFLOAD]') >= 0)
+					sw++;
+			}
+			fd.close();
+
+			return { hw: hw, sw: sw, label: zx_flow_label };
 		}
 	}
 };

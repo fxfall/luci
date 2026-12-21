@@ -27,7 +27,12 @@
 					"getVersion",
 					"getUnixtime",
 					"getOdhcp6cStats",
-					"getBuiltinEthernetPorts"
+					"getBuiltinEthernetPorts",
+					"getCPUInfo",
+					"getTempInfo",
+					"getCPUUsage",
+					"getCPUBench",
+					"getFlowOffloadSummary"
 				],
 				"luci.client-traffic": [
 					"snapshot",
