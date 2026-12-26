@@ -9,7 +9,7 @@ const IP_COUNTS = '/proc/net/nf_conntrack_ip_count';
 const ZTE_CLIENT_LIMITS = '/usr/sbin/zte-client-limits';
 const ZTE_CORE = '/usr/sbin/zte-core';
 const NPU_CTL_DEV = '/dev/zx279133-ctl';
-const NPU_V2_CTL_DEV = '/dev/zte-npu-v2';
+const NPU_V2_CTL_DEV = '/dev/nnp';
 let stored_cache = null;
 
 
