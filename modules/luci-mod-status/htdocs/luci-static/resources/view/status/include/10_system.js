@@ -53,7 +53,7 @@ function zxFlowSummary(counts) {
 	if (!counts || (counts.hw == null && counts.sw == null))
 		return '';
 	var label = counts.label || 'NPU';
-	return ', ' + label + ': ' + (counts.hw || 0) + ', Flow: ' + (counts.sw || 0);
+	return ', ' + label + ': ' + (counts.hw || 0) + ', SW: ' + (counts.sw || 0);
 }
 
 return baseclass.extend({
