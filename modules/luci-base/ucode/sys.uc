@@ -103,8 +103,10 @@ export function conntrack_list(callback) {
 				}
 			}
 
-			if (callback)
-				callback(e);
+			if (callback) {
+				if (callback(e) === false)
+					break;
+			}
 			else
 				push(connt ??= [], e);
 		}

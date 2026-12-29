@@ -714,7 +714,27 @@ const methods = {
 
 	getConntrackList: {
 		call: function() {
-			return { result: conntrack_list() };
+			/* Keep the serialized ubus blobmsg reply safely below ubusd's
+			 * 1 MiB UBUS_MAX_MSGLEN limit so high-conntrack routers do not
+			 * get disconnected and enter an rpcd crash loop. */
+			const MAX_ENTRIES = 2000;
+			const MAX_EST_BYTES = 750000;
+			const list = [];
+			let est_bytes = 64;
+
+			conntrack_list((e) => {
+				let entry_bytes = 64;
+				for (let k, v in e)
+					entry_bytes += 20 + length('' + k) + length('' + v);
+
+				if (length(list) >= MAX_ENTRIES || est_bytes + entry_bytes > MAX_EST_BYTES)
+					return false;
+
+				est_bytes += entry_bytes;
+				push(list, e);
+			});
+
+			return { result: list };
 		}
 	},
 
