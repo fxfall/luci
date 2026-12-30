@@ -152,6 +152,7 @@ return baseclass.extend({
      if (!result?.ok)
       throw new Error((result?.error || '保存失败') + (result?.rollback_ok === false ? '；回滚失败，请检查 NPU 状态。' : ''));
      this.clientLimits[mac] = result.policy;
+     statuscache.invalidate('client-limits.settings');
 
      this.repaintLimits();
      ui.hideModal();

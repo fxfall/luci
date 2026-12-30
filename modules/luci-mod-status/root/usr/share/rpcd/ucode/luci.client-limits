@@ -155,7 +155,7 @@ function ctl_runtime() {
    error: +entry.error || 0
   };
  }
- return {ready:true, clients:clients, backend:'ioctl', error:null};
+ return {ready:true, clients:clients, backend:'ioctl', experimental:!!data.experimental, error:null};
 }
 
 function runtime() {

@@ -10,6 +10,11 @@ return baseclass.extend({
 		round = new Map();
 	},
 
+	invalidate(key) {
+		metadata.delete(key);
+		round.delete(key);
+	},
+
 	get(key, loader, ttl) {
 		const cache = ttl > 0 ? metadata : round;
 		const old = cache.get(key);
