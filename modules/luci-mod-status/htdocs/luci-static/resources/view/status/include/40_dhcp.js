@@ -87,7 +87,8 @@ return baseclass.extend({
 
  hasLimit(policy) {
   return Number(policy.upload_bytes_per_sec) > 0 ||
-   Number(policy.download_bytes_per_sec) > 0;
+   Number(policy.download_bytes_per_sec) > 0 ||
+   Number(policy.connections) > 0;
  },
 
  limitText(policy, direction) {
@@ -131,6 +132,11 @@ return baseclass.extend({
   });
   const download = input('download', Number(policy.download_bytes_per_sec || 0) / 1048576);
   const upload = input('upload', Number(policy.upload_bytes_per_sec || 0) / 1048576);
+  const connections = E('input', {
+   'class': 'cbi-input-text', 'type': 'number', 'min': '0',
+   'max': '65535', 'step': '1', 'name': 'connections',
+   'value': String(Number(policy.connections || 0)), 'style': 'width:100%'
+  });
   const error = E('div', { 'class': 'alert-message warning', 'role': 'alert', 'style': 'display:none;margin-bottom:10px' });
   let save;
   const row = (label, control) => E('div', { 'class': 'cbi-value' }, [
@@ -145,14 +151,21 @@ return baseclass.extend({
     error.style.display = 'block';
     return;
    }
+   const connRaw = connections.value.trim();
+   const conn = Number(connRaw);
+   if (!connRaw || !Number.isInteger(conn) || conn < 0 || conn > 65535) {
+    error.textContent = '总连接数须为 0～65535 的整数。';
+    error.style.display = 'block';
+    return;
+   }
    save.disabled = true;
    error.style.display = 'none';
    return callSetClientLimit(mac, Math.round(values[1] * 1048576),
-    Math.round(values[0] * 1048576), 0).then(result => {
+    Math.round(values[0] * 1048576), conn).then(result => {
      if (!result?.ok)
       throw new Error((result?.error || '保存失败') + (result?.rollback_ok === false ? '；回滚失败，请检查 NPU 状态。' : ''));
      this.clientLimits[mac] = result.policy;
-     statuscache.invalidate('client-limits.settings');
+     statuscache.invalidate?.('client-limits.settings');
 
      this.repaintLimits();
      ui.hideModal();
@@ -168,12 +181,13 @@ return baseclass.extend({
   ui.showModal('客户端限速', [
    error,
    E('p', {}, [document.createTextNode((client.hostname || mac) + ' · ' + mac)]),
-   E('p', { 'class': 'cbi-section-descr' }, '0 表示不限，速度单位 MiB/s（按以太网二层线速计费）。共用同一转发 MAC 的下级设备共享该限速额度。'),
+   E('p', { 'class': 'cbi-section-descr' }, '0 表示不限，速度单位 MiB/s（按以太网二层线速计费）；连接数限制为该客户端所有已知地址的总连接数上限（0～65535）。共用同一转发 MAC 的下级设备共享该限额。'),
    mac != identity ? E('p', { 'class': 'cbi-section-descr' }, '实际限速 MAC：' + mac + '（同一转发 MAC 下的设备共同受限）') : E([]),
    E('div', { 'class': 'cbi-map' }, [
     E('div', { 'class': 'cbi-section' }, [
      row('下载速度（MiB/s）', download),
-     row('上传速度（MiB/s）', upload)
+     row('上传速度（MiB/s）', upload),
+     row('总连接数上限', connections)
     ])
    ]),
    E('div', { 'class': 'button-row' }, [
@@ -294,7 +308,7 @@ return baseclass.extend({
    'title': direction == 'upload' || direction == 'download'
     ? 'flowtable 统一输出硬件与软件加速流量；不含未进入 flowtable 的普通慢路径流量' : null
   }, value[1]);
-  if (direction == 'total' || direction == 'connections')
+  if (direction == 'total')
    return [value[0], live];
   return [value[0], E('div', { 'class': 'luci-client-rate-cell' }, [
    this.renderLimitValue(lease.macaddr, direction), live
