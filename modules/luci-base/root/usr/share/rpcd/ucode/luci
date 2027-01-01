@@ -893,9 +893,20 @@ const methods = {
 			if (fd) {
 				let onlineusers = 0;
 
-				for (let line = fd.read('line'); length(line); line = fd.read('line'))
-					if (match(trim(line), /^.*(0x2).*(br-lan)$/))
-						onlineusers++;
+				for (let line = fd.read('line'); length(line); line = fd.read('line')) {
+					const cols = split(trim(line), /\s+/);
+					if (length(cols) != 6 ||
+					    !match(cols[5], /^br-lan(\.[0-9]+)?$/) ||
+					    !match(cols[2], /^0x[0-9a-fA-F]+$/) ||
+					    !(int(cols[2], 16) & 2) ||
+					    !match(cols[0], /^([0-9]+\.){3}[0-9]+$/) ||
+					    !match(cols[3], /^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}$/) ||
+					    cols[3] == '00:00:00:00:00:00' ||
+					    (int(substr(cols[3], 0, 2), 16) & 1))
+						continue;
+
+					onlineusers++;
+				}
 
 				fd.close();
 
