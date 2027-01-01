@@ -37,6 +37,8 @@ const iface_patterns_ignore = [
 	/^lo$/
 ];
 
+let uci_iface_patterns_ignore = [];
+
 const iface_patterns_wireless = [
 	/^wlan\d+/,
 	/^wl\d+/,
@@ -282,6 +284,10 @@ function isIgnoredIfname(ifname) {
 		if (nfpi.test(ifname))
 			return true;
 
+	for (let nfpi of uci_iface_patterns_ignore)
+		if (nfpi.test(ifname))
+			return true;
+
 	return false;
 }
 
@@ -390,6 +396,14 @@ function initNetworkState(refresh, cacheMetadata) {
 				ifaces: netifd_ifaces, radios: radios, hosts: hosts,
 				netdevs: {}, bridges: {}, switches: {}, hostapd: {}
 			};
+
+			uci_iface_patterns_ignore = [];
+			for (let pat of L.toArray(uci.get('luci', 'main', 'iface_patterns_ignore'))) {
+				try {
+					uci_iface_patterns_ignore.push(new RegExp(pat));
+				}
+				catch (e) {}
+			}
 
 			for (let name in luci_devs) {
 				const dev = luci_devs[name];
@@ -1333,7 +1347,7 @@ Network = baseclass.extend(/** @lends LuCI.network.prototype */ {
 				const type = d.type;
 				const name = d.name;
 
-				if (!type || !name || devices.hasOwnProperty(name))
+				if (!type || !name || devices.hasOwnProperty(name) || isIgnoredIfname(name))
 					continue;
 
 				if (type == 'bridge')

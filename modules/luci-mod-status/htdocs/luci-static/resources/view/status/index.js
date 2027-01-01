@@ -7,6 +7,9 @@
 'require tools.statuscache as statuscache';
 'require ui';
 
+// Keep skipped and rejected loads local to this poll. A loader may return null.
+const SKIP_RENDER = {};
+
 return view.extend({
 	handleToggleSection: function(include, container, ev) {
 		var btn = ev.currentTarget;
@@ -34,33 +37,29 @@ return view.extend({
 	},
 
 	invokeIncludesLoad: function(includes, first_load, deferred_only) {
-		var tasks = [], has_load = false;
+		var tasks = [];
 
 		for (var i = 0; i < includes.length; i++) {
 			var is_deferred = !!includes[i].deferFirstLoad;
 			if (deferred_only ? !is_deferred : (first_load && is_deferred)) {
-				tasks.push(null);
+				tasks.push(SKIP_RENDER);
 				continue;
 			}
 
 			if (includes[i].hide && !first_load) {
-				tasks.push(null);
+				tasks.push(SKIP_RENDER);
 				continue;
 			}
 
 			if (typeof(includes[i].load) == 'function') {
-				tasks.push(includes[i].load().catch(L.bind(function() {
-					this.failed = true;
-				}, includes[i])));
-
-				has_load = true;
+				tasks.push(L.resolveDefault(includes[i].load(), SKIP_RENDER));
 			}
 			else {
 				tasks.push(null);
 			}
 		}
 
-		return has_load ? Promise.all(tasks) : Promise.resolve(null);
+		return Promise.all(tasks);
 	},
 
 	poll_status: function(includes, containers, first_load, deferred_only) {
@@ -91,16 +90,16 @@ return view.extend({
 				if (includes[i].hide && !first_load)
 					continue;
 
-				if (includes[i].failed)
+				if (results[i] === SKIP_RENDER)
 					continue;
 
 				if (typeof(includes[i].render) == 'function')
-					content = includes[i].render(results ? results[i] : null);
+					content = includes[i].render(results[i]);
 				else if (includes[i].content != null)
 					content = includes[i].content;
 
 				if (typeof (includes[i].oneshot) == 'function') {
-					includes[i].oneshot(results ? results[i] : null);
+					includes[i].oneshot(results[i]);
 					includes[i].oneshot = null;
 				}
 

@@ -9,6 +9,7 @@ const IP_COUNTS = '/proc/net/nf_conntrack_ip_count';
 const ZTE_CLIENT_LIMITS = '/usr/sbin/zte-client-limits';
 const ZTE_CORE = '/usr/sbin/zte-core';
 const NPU_CTL_DEV = '/dev/zx279133-ctl';
+const NPU_V2_CTL_DEV = '/dev/nnp';
 let stored_cache = null;
 
 
@@ -124,12 +125,12 @@ function ctl_cmd_prefix() {
 }
 
 function ctl_available() {
- return !!(ctl_cmd_prefix() && stat(NPU_CTL_DEV));
+ return !!(ctl_cmd_prefix() && (stat(NPU_V2_CTL_DEV) || stat(NPU_CTL_DEV)));
 }
 
 function ctl_runtime() {
  const pfx = ctl_cmd_prefix();
- if (!pfx || !stat(NPU_CTL_DEV)) return null;
+ if (!pfx || !(stat(NPU_V2_CTL_DEV) || stat(NPU_CTL_DEV))) return null;
  const fd = popen(`${pfx} list 2>/dev/null`, 'r');
  if (!fd) return null;
  const text = fd.read('all');
@@ -154,7 +155,7 @@ function ctl_runtime() {
    error: +entry.error || 0
   };
  }
- return {ready:true, clients:clients, backend:'ioctl', error:null};
+ return {ready:true, clients:clients, backend:'ioctl', experimental:!!data.experimental, error:null};
 }
 
 function runtime() {
@@ -242,7 +243,7 @@ function counts(request) {
 function list_limits() {
  const saved = stored();
  const quotas = has_quotas(saved) ? limits_status() : null;
- let state = null, policies = {};
+ let state = ctl_available() ? runtime() : null, policies = {};
  for (let mac, policy in saved) {
   const speed = policy.upload_bytes_per_sec || policy.download_bytes_per_sec;
   if (speed && !state) state = runtime();
@@ -261,7 +262,8 @@ function list_limits() {
   };
  }
  return {limits:policies, backend_ready:!!state?.ready,
-  connection_limit_backend:'conntrack-total', experimental:true,
+  connection_limit_backend:'conntrack-total',
+  experimental:(state?.ready ? !!state.experimental : true),
   accounting:'wire', connections_scope:'per-client-known-ipv4-ipv6'};
 }
 
