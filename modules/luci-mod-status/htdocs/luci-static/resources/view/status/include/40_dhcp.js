@@ -505,7 +505,7 @@ return baseclass.extend({
 		const leases = [];
 		for (const line of String(arp || '').trim().split(/\n/)) {
 			const fields = line.trim().split(/\s+/);
-			if (fields.length != 6 || fields[5] != 'br-lan' ||
+			if (fields.length != 6 || !/^br-lan(?:\.[0-9]+)?$/.test(fields[5]) ||
 			    !(parseInt(fields[2], 16) & 2) || !validation.parseIPv4(fields[0]) ||
 			    !/^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(fields[3]) ||
 			    fields[3] == '00:00:00:00:00:00' || (parseInt(fields[3].slice(0, 2), 16) & 1))
