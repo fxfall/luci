@@ -224,7 +224,7 @@ return baseclass.extend({
 			fs.trimmed('/proc/sys/net/netfilter/nf_conntrack_max'),
 			network.getWANNetworks(),
 			network.getWAN6Networks(),
-			callOdhcp6cStats(),
+			L.resolveDefault(callOdhcp6cStats(), {}),
 			L.resolveDefault(callOnlineUsers(), {}),
 			L.resolveDefault(callPonStatus(), null),
 			L.resolveDefault(uci.load('pon'), null)
